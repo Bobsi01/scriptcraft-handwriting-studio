@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ScriptCraft — Natural Handwriting Studio</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23e0b93d'/%3E%3Cpath d='M22 7l3 3L12 23l-4 1 1-4z' fill='none' stroke='%23181406' stroke-width='2.4' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Toolbar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>
+            <path d="m15 5 4 4"/>
+          </svg>
+        </div>
+        <div>
+          <h1>ScriptCraft</h1>
+          <span class="brand-sub">Natural Text-to-Handwriting Studio</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="btnRandomize" class="btn btn-ghost" title="Generate fresh organic hand variations">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+            <path d="M3 3v5h5"/>
+            <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/>
+            <path d="M16 16h5v5"/>
+          </svg>
+          <span>New Variation</span>
+        </button>
+
+        <button id="btnOpenGlyphLab" class="btn btn-ghost" title="Customize or redraw individual letters">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 20h9"/>
+            <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>
+          </svg>
+          <span>Glyph Lab</span>
+          <span id="customGlyphBadge" class="badge hidden">0</span>
+        </button>
+
+        <div class="divider-v"></div>
+
+        <div class="split-export" id="exportSplit">
+          <button id="btnExportMain" class="split-main" type="button" title="Export HD PNG (2x)">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" x2="12" y1="15" y2="3"/>
+            </svg>
+            <span>Export</span>
+          </button>
+          <span class="split-sep" aria-hidden="true"></span>
+          <button id="btnExportMenuToggle" class="split-arrow" type="button" aria-haspopup="menu" aria-expanded="false" title="More export formats">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m6 9 6 6 6-6"/>
+            </svg>
+          </button>
+
+          <div id="exportMenu" class="export-menu hidden" role="menu">
+            <button id="btnExportPng" class="menu-item" type="button" role="menuitem">
+              <span class="menu-item-title">Export PNG</span>
+              <span class="menu-item-meta">2× HD</span>
+            </button>
+            <button id="btnExportJpg" class="menu-item" type="button" role="menuitem">
+              <span class="menu-item-title">Export JPG Photo</span>
+              <span class="menu-item-meta">2× Photo</span>
+            </button>
+            <button id="btnPrintPdf" class="menu-item" type="button" role="menuitem">
+              <span class="menu-item-title">Save / Print PDF</span>
+              <span class="menu-item-meta">All pages</span>
+            </button>
+            <div class="menu-divider"></div>
+            <button id="btnCopy" class="menu-item" type="button" role="menuitem">
+              <span class="menu-item-title">Copy to Clipboard</span>
+              <span class="menu-item-meta">PNG</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Split Workspace -->
+    <main class="workspace">
+      <!-- Left Sidebar Controls -->
+      <aside class="sidebar">
+        <!-- Text Input Box -->
+        <section class="editor-section">
+          <div class="section-head">
+            <label for="textInput">Your Text</label>
+            <div class="editor-tools">
+              <span id="textStats" class="meta-pill">0 words</span>
+              <button id="btnLoadSample" class="link-btn" type="button">Sample</button>
+              <button id="btnClearText" class="link-btn" type="button">Clear</button>
+            </div>
+          </div>
+          <textarea
+            id="textInput"
+            rows="6"
+            spellcheck="true"
+            placeholder="Type or paste your notes, essay, or answer here..."
+          ></textarea>
+        </section>
+
+        <!-- Control Tabs -->
+        <nav class="tabs" role="tablist">
+          <button class="tab active" data-tab="paper" role="tab" aria-selected="true">Paper</button>
+          <button class="tab" data-tab="lighting" role="tab" aria-selected="false">Lighting</button>
+          <button class="tab" data-tab="spacing" role="tab" aria-selected="false">Spacing &amp; Ink</button>
+          <button class="tab" data-tab="natural" role="tab" aria-selected="false">Naturalness</button>
+        </nav>
+
+        <!-- Tab Panels -->
+        <div class="tab-panels">
+          <!-- TAB 1: PAPER -->
+          <div id="panel-paper" class="tab-panel active">
+            <div class="control-group">
+              <div class="control-label">Paper Surface</div>
+              <div class="paper-grid" id="paperPresetGrid">
+                <button type="button" class="paper-card active" data-paper="yellow-pad">
+                  <span class="swatch swatch-yellow-pad"></span>
+                  <span class="paper-card-title">Yellow Pad</span>
+                  <span class="paper-card-sub">Classic ruled</span>
+                </button>
+                <button type="button" class="paper-card" data-paper="yellow-pad-margin">
+                  <span class="swatch swatch-yellow-legal"></span>
+                  <span class="paper-card-title">Yellow Legal</span>
+                  <span class="paper-card-sub">With red margin</span>
+                </button>
+                <button type="button" class="paper-card" data-paper="bond-white">
+                  <span class="swatch swatch-bond"></span>
+                  <span class="paper-card-title">Bond Paper</span>
+                  <span class="paper-card-sub">Plain white</span>
+                </button>
+                <button type="button" class="paper-card" data-paper="intermediate-pad">
+                  <span class="swatch swatch-ruled-white"></span>
+                  <span class="paper-card-title">Ruled White</span>
+                  <span class="paper-card-sub">Intermediate pad</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="control-group">
+              <label class="control-label" for="pageFormatSelect">Sheet Format / Proportions</label>
+              <select id="pageFormatSelect" class="select-input">
+                <option value="half-crosswise">1/2 Crosswise (Photo Match)</option>
+                <option value="portrait-letter">Full Sheet (Letter Portrait)</option>
+                <option value="a4-portrait">A4 Bond (Portrait)</option>
+                <option value="half-lengthwise">1/2 Lengthwise Pad</option>
+              </select>
+            </div>
+
+            <div class="control-row-toggle">
+              <label for="toggleMarginLine">Show Red Left Margin Line</label>
+              <input type="checkbox" id="toggleMarginLine" class="switch" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderHeaderRatio">Top Header Space</label>
+                <span id="valHeaderRatio" class="slider-val">16%</span>
+              </div>
+              <input type="range" id="sliderHeaderRatio" min="4" max="26" step="0.5" value="16.5" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderPaperGrain">Paper Fiber Grain</label>
+                <span id="valPaperGrain" class="slider-val">100%</span>
+              </div>
+              <input type="range" id="sliderPaperGrain" min="0" max="180" step="5" value="100" />
+            </div>
+          </div>
+
+          <!-- TAB 2: LIGHTING & PHOTO REALISM -->
+          <div id="panel-lighting" class="tab-panel">
+            <div class="control-group">
+              <div class="control-label">Lighting Preset</div>
+              <div class="chip-grid" id="lightingPresetGrid">
+                <button type="button" class="chip active" data-lighting="natural-desk">Natural Desk</button>
+                <button type="button" class="chip" data-lighting="window-daylight">Window Daylight</button>
+                <button type="button" class="chip" data-lighting="warm-lamp">Warm Lamp</button>
+                <button type="button" class="chip" data-lighting="overhead-phone">Phone Shadow</button>
+                <button type="button" class="chip" data-lighting="clean-scan">Clean Scan</button>
+              </div>
+            </div>
+
+            <div class="control-row-toggle">
+              <label for="togglePhotoFrame">Desk Photo Frame &amp; Drop Shadow</label>
+              <input type="checkbox" id="togglePhotoFrame" class="switch" checked />
+            </div>
+
+            <div class="control-group" id="deskStyleRow">
+              <label class="control-label" for="deskStyleSelect">Desk Surface</label>
+              <select id="deskStyleSelect" class="select-input">
+                <option value="office-desk">Light Beige School / Office Desk</option>
+                <option value="warm-wood">Warm Wood Desk</option>
+                <option value="dark-slate">Dark Matte Desk</option>
+              </select>
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderLightAngle">Light Direction Angle</label>
+                <span id="valLightAngle" class="slider-val">315°</span>
+              </div>
+              <input type="range" id="sliderLightAngle" min="0" max="360" step="5" value="315" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderLightIntensity">Highlight Intensity</label>
+                <span id="valLightIntensity" class="slider-val">42%</span>
+              </div>
+              <input type="range" id="sliderLightIntensity" min="0" max="100" step="2" value="42" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderShadowDepth">Directional Shadow Falloff</label>
+                <span id="valShadowDepth" class="slider-val">34%</span>
+              </div>
+              <input type="range" id="sliderShadowDepth" min="0" max="100" step="2" value="34" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderCastShadow">Soft Hand / Phone Cast Shadow</label>
+                <span id="valCastShadow" class="slider-val">20%</span>
+              </div>
+              <input type="range" id="sliderCastShadow" min="0" max="100" step="2" value="20" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderPaperRipple">Paper Surface Wave Shading</label>
+                <span id="valPaperRipple" class="slider-val">28%</span>
+              </div>
+              <input type="range" id="sliderPaperRipple" min="0" max="100" step="2" value="28" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderWarmth">Color Temperature (Cool ↔ Warm)</label>
+                <span id="valWarmth" class="slider-val">+14</span>
+              </div>
+              <input type="range" id="sliderWarmth" min="-50" max="60" step="2" value="14" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderExposure">Exposure / Brightness</label>
+                <span id="valExposure" class="slider-val">+2</span>
+              </div>
+              <input type="range" id="sliderExposure" min="-35" max="35" step="1" value="2" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderVignette">Camera Lens Vignette</label>
+                <span id="valVignette" class="slider-val">24%</span>
+              </div>
+              <input type="range" id="sliderVignette" min="0" max="80" step="2" value="24" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderCameraGrain">Camera Sensor Grain</label>
+                <span id="valCameraGrain" class="slider-val">22%</span>
+              </div>
+              <input type="range" id="sliderCameraGrain" min="0" max="80" step="2" value="22" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderTilt">Casual Sheet Tilt</label>
+                <span id="valTilt" class="slider-val">-0.7°</span>
+              </div>
+              <input type="range" id="sliderTilt" min="-3" max="3" step="0.1" value="-0.7" />
+            </div>
+          </div>
+
+          <!-- TAB 3: SPACING & INK -->
+          <div id="panel-spacing" class="tab-panel">
+            <div class="control-group">
+              <div class="control-label">Pen &amp; Ink Type</div>
+              <div class="ink-grid" id="inkPresetGrid">
+                <button type="button" class="ink-chip active" data-ink="black-ballpoint">
+                  <span class="ink-dot" style="background:#1c1d22"></span>
+                  <span>Black Ballpoint</span>
+                </button>
+                <button type="button" class="ink-chip" data-ink="black-gel">
+                  <span class="ink-dot" style="background:#0f1014"></span>
+                  <span>Black Gel</span>
+                </button>
+                <button type="button" class="ink-chip" data-ink="blue-ballpoint">
+                  <span class="ink-dot" style="background:#183680"></span>
+                  <span>Blue Ballpoint</span>
+                </button>
+                <button type="button" class="ink-chip" data-ink="navy-gel">
+                  <span class="ink-dot" style="background:#142244"></span>
+                  <span>Blue-Black Gel</span>
+                </button>
+                <button type="button" class="ink-chip" data-ink="pencil">
+                  <span class="ink-dot" style="background:#46484b"></span>
+                  <span>#2 Pencil</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderFontSize">Handwriting Size</label>
+                <span id="valFontSize" class="slider-val">16.5px</span>
+              </div>
+              <input type="range" id="sliderFontSize" min="11" max="28" step="0.5" value="16.5" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderPenThickness">Pen Tip Width</label>
+                <span id="valPenThickness" class="slider-val">1.00×</span>
+              </div>
+              <input type="range" id="sliderPenThickness" min="0.65" max="1.65" step="0.05" value="1.0" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderInkDarkness">Ink Darkness / Pressure</label>
+                <span id="valInkDarkness" class="slider-val">100%</span>
+              </div>
+              <input type="range" id="sliderInkDarkness" min="65" max="115" step="1" value="100" />
+            </div>
+
+            <hr class="sep" />
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderLineSpacing">Line Spacing (Ruled Height)</label>
+                <span id="valLineSpacing" class="slider-val">44px</span>
+              </div>
+              <input type="range" id="sliderLineSpacing" min="28" max="68" step="1" value="44" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderLetterSpacing">Letter Spacing</label>
+                <span id="valLetterSpacing" class="slider-val">1.00×</span>
+              </div>
+              <input type="range" id="sliderLetterSpacing" min="0.65" max="1.60" step="0.02" value="1.0" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderWordSpacing">Word Spacing</label>
+                <span id="valWordSpacing" class="slider-val">1.08×</span>
+              </div>
+              <input type="range" id="sliderWordSpacing" min="0.60" max="1.90" step="0.02" value="1.08" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderLeftMargin">Left Margin</label>
+                <span id="valLeftMargin" class="slider-val">48px</span>
+              </div>
+              <input type="range" id="sliderLeftMargin" min="18" max="160" step="2" value="48" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderRightMargin">Right Margin</label>
+                <span id="valRightMargin" class="slider-val">46px</span>
+              </div>
+              <input type="range" id="sliderRightMargin" min="18" max="160" step="2" value="46" />
+            </div>
+          </div>
+
+          <!-- TAB 4: NATURALNESS -->
+          <div id="panel-natural" class="tab-panel">
+            <div class="control-group">
+              <div class="control-label">Handwriting Mood Preset</div>
+              <div class="chip-grid" id="stylePresetGrid">
+                <button type="button" class="chip active" data-style="daniel-natural">Daniel's Stroke</button>
+                <button type="button" class="chip" data-style="highly-irregular">Highly Irregular</button>
+                <button type="button" class="chip" data-style="rushed-notes">Rushed Notes</button>
+                <button type="button" class="chip" data-style="neat-careful">Neat &amp; Careful</button>
+              </div>
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderFloatingWords">Floating Words &amp; Letters</label>
+                <span id="valFloatingWords" class="slider-val">26%</span>
+              </div>
+              <input type="range" id="sliderFloatingWords" min="0" max="100" step="2" value="26" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderIrregularity">Shape &amp; Stroke Irregularity</label>
+                <span id="valIrregularity" class="slider-val">48%</span>
+              </div>
+              <input type="range" id="sliderIrregularity" min="0" max="100" step="2" value="48" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderSpacingChaos">Irregular Word &amp; Letter Gaps</label>
+                <span id="valSpacingChaos" class="slider-val">8%</span>
+              </div>
+              <input type="range" id="sliderSpacingChaos" min="0" max="100" step="2" value="8" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderMessiness">Fast Stroke Looseness</label>
+                <span id="valMessiness" class="slider-val">24%</span>
+              </div>
+              <input type="range" id="sliderMessiness" min="0" max="100" step="2" value="24" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderBaselineJitter">Baseline Bounce &amp; Wave</label>
+                <span id="valBaselineJitter" class="slider-val">38%</span>
+              </div>
+              <input type="range" id="sliderBaselineJitter" min="0" max="100" step="2" value="38" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderSizeVariance">Letter Size Randomness</label>
+                <span id="valSizeVariance" class="slider-val">32%</span>
+              </div>
+              <input type="range" id="sliderSizeVariance" min="0" max="100" step="2" value="32" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderLineStartWobble">Left-Edge Line Start Randomness</label>
+                <span id="valLineStartWobble" class="slider-val">68%</span>
+              </div>
+              <input type="range" id="sliderLineStartWobble" min="0" max="100" step="2" value="68" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderPenMistakes">Natural Overwrites / Heavy Touches</label>
+                <span id="valPenMistakes" class="slider-val">34%</span>
+              </div>
+              <input type="range" id="sliderPenMistakes" min="0" max="100" step="2" value="34" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderSlant">Base Hand Slant Angle</label>
+                <span id="valSlant" class="slider-val">+1.5°</span>
+              </div>
+              <input type="range" id="sliderSlant" min="-10" max="18" step="0.5" value="1.5" />
+            </div>
+
+            <div class="control-row-toggle">
+              <label for="toggleNaturalQuirks">Enable Pen Retrace &amp; Corrections</label>
+              <input type="checkbox" id="toggleNaturalQuirks" class="switch" checked />
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Right Live Preview Stage -->
+      <section class="stage">
+        <div class="stage-bar">
+          <div class="page-nav">
+            <button id="btnPrevPage" class="icon-btn" title="Previous page" disabled>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
+            <span id="pageIndicator" class="page-label">Page 1 of 1</span>
+            <button id="btnNextPage" class="icon-btn" title="Next page" disabled>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+            </button>
+          </div>
+
+          <div class="stage-right">
+            <span id="perfPill" class="perf-pill" title="Live render latency and GPU acceleration backend">Ready</span>
+            <div class="zoom-controls">
+              <button type="button" class="zoom-btn active" data-zoom="fit">Fit</button>
+              <button type="button" class="zoom-btn" data-zoom="0.75">75%</button>
+              <button type="button" class="zoom-btn" data-zoom="1">100%</button>
+              <button type="button" class="zoom-btn" data-zoom="1.4">140%</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="canvas-viewport" id="canvasViewport">
+          <div class="canvas-holder" id="canvasHolder">
+            <canvas id="previewCanvas"></canvas>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Glyph Customizer Modal -->
+  <div id="glyphModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="glyphModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h2 id="glyphModalTitle">Glyph Lab — Customize Any Letter</h2>
+          <p class="modal-sub">Pick a character and draw it with your mouse or stylus to override it with your exact stroke.</p>
+        </div>
+        <button id="btnCloseGlyphModal" class="icon-btn" title="Close">&times;</button>
+      </div>
+
+      <div class="glyph-modal-body">
+        <div class="glyph-picker" id="glyphPicker"></div>
+
+        <div class="glyph-draw-area">
+          <div class="glyph-draw-header">
+            <span>Drawing: <strong id="activeGlyphLabel">a</strong></span>
+            <span class="guide-legend">
+              <i class="dot-asc"></i> Ascender
+              <i class="dot-xh"></i> x-height
+              <i class="dot-base"></i> Baseline
+            </span>
+          </div>
+          <canvas id="glyphDrawCanvas" width="320" height="320"></canvas>
+          <div class="glyph-draw-actions">
+            <button id="btnGlyphUndo" type="button" class="btn btn-ghost">Undo Stroke</button>
+            <button id="btnGlyphClear" type="button" class="btn btn-ghost">Clear Pad</button>
+            <button id="btnGlyphResetOne" type="button" class="btn btn-ghost">Reset Letter</button>
+            <button id="btnGlyphSave" type="button" class="btn btn-primary">Save Letter</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <button id="btnGlyphResetAll" type="button" class="btn btn-ghost danger">Reset All Custom Letters</button>
+        <button id="btnGlyphDone" type="button" class="btn btn-secondary">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
