@@ -14,9 +14,15 @@ export const LIGHTING_PRESETS = {
     vignette: 0.20,
     warmth: 0.12,           // Slightly warm indoor light
     exposure: 0.05,
+    contrast: 0.0,
+    saturation: 0.0,
     paperRipple: 0.26,      // Subtle physical paper wave shading
     castShadow: 0.16,       // Soft phone/hand corner shadow
     cameraGrain: 0.20,
+    penEmboss: 0.48,
+    inkSheen: 0.42,
+    lensSoftness: 0.28,
+    paperCrease: 0.14,
     photoFrame: true,
     deskStyle: 'office-desk',
     tiltDeg: -0.6
@@ -30,9 +36,15 @@ export const LIGHTING_PRESETS = {
     vignette: 0.14,
     warmth: -0.08,          // Cool-neutral daylight
     exposure: 0.08,
+    contrast: 0.04,
+    saturation: 0.0,
     paperRipple: 0.20,
     castShadow: 0.06,
     cameraGrain: 0.14,
+    penEmboss: 0.42,
+    inkSheen: 0.48,
+    lensSoftness: 0.22,
+    paperCrease: 0.08,
     photoFrame: true,
     deskStyle: 'office-desk',
     tiltDeg: 0.4
@@ -46,9 +58,15 @@ export const LIGHTING_PRESETS = {
     vignette: 0.38,
     warmth: 0.36,           // Rich tungsten lamp warmth
     exposure: -0.03,
+    contrast: 0.06,
+    saturation: 0.08,
     paperRipple: 0.34,
     castShadow: 0.32,
     cameraGrain: 0.28,
+    penEmboss: 0.58,
+    inkSheen: 0.54,
+    lensSoftness: 0.34,
+    paperCrease: 0.18,
     photoFrame: true,
     deskStyle: 'warm-wood',
     tiltDeg: -1.1
@@ -62,9 +80,15 @@ export const LIGHTING_PRESETS = {
     vignette: 0.30,
     warmth: 0.10,
     exposure: 0.0,
+    contrast: 0.04,
+    saturation: 0.0,
     paperRipple: 0.32,
     castShadow: 0.48,       // Prominent soft hand/phone shadow from bottom-right
     cameraGrain: 0.26,
+    penEmboss: 0.50,
+    inkSheen: 0.38,
+    lensSoftness: 0.36,
+    paperCrease: 0.20,
     photoFrame: true,
     deskStyle: 'office-desk',
     tiltDeg: 0.85
@@ -78,9 +102,37 @@ export const LIGHTING_PRESETS = {
     vignette: 0.05,
     warmth: 0.0,
     exposure: 0.04,
+    contrast: 0.06,
+    saturation: 0.0,
     paperRipple: 0.05,
     castShadow: 0.0,
     cameraGrain: 0.05,
+    penEmboss: 0.14,
+    inkSheen: 0.10,
+    lensSoftness: 0.04,
+    paperCrease: 0.0,
+    photoFrame: false,
+    deskStyle: 'office-desk',
+    tiltDeg: 0
+  },
+  'flat-scan': {
+    id: 'flat-scan',
+    name: 'Flat Scan (Paper Only)',
+    lightAngle: 315,
+    lightIntensity: 0.0,
+    shadowDepth: 0.0,
+    vignette: 0.0,
+    warmth: 0.0,
+    exposure: 0.06,
+    contrast: 0.10,
+    saturation: 0.04,
+    paperRipple: 0.0,
+    castShadow: 0.0,
+    cameraGrain: 0.02,
+    penEmboss: 0.0,
+    inkSheen: 0.0,
+    lensSoftness: 0.0,
+    paperCrease: 0.0,
     photoFrame: false,
     deskStyle: 'office-desk',
     tiltDeg: 0
@@ -134,6 +186,8 @@ export function applyPaperLighting(ctx, w, h, lighting) {
     vignette = 0.22,
     warmth = 0.12,
     exposure = 0.0,
+    contrast = 0.0,
+    saturation = 0.0,
     paperRipple = 0.25,
     castShadow = 0.18,
     cameraGrain = 0.20
@@ -245,6 +299,24 @@ export function applyPaperLighting(ctx, w, h, lighting) {
       ctx.globalCompositeOperation = 'multiply';
       ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.42, Math.abs(exposure) * 0.85)})`;
     }
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  // 6b. Paper & ink contrast fallback
+  if (Math.abs(contrast) > 0.01) {
+    ctx.globalCompositeOperation = contrast > 0 ? 'overlay' : 'source-over';
+    ctx.fillStyle = contrast > 0
+      ? `rgba(128, 128, 128, ${Math.min(0.45, contrast * 0.6)})`
+      : `rgba(128, 128, 128, ${Math.min(0.38, Math.abs(contrast) * 0.5)})`;
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  // 6c. Paper saturation fallback
+  if (Math.abs(saturation) > 0.01) {
+    ctx.globalCompositeOperation = saturation > 0 ? 'saturation' : 'color';
+    ctx.fillStyle = saturation > 0
+      ? `rgba(255, 220, 40, ${Math.min(0.35, saturation * 0.5)})`
+      : `rgba(128, 128, 128, ${Math.min(0.55, Math.abs(saturation) * 0.7)})`;
     ctx.fillRect(0, 0, w, h);
   }
 

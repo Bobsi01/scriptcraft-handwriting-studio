@@ -14,6 +14,9 @@
  * Short 2-point strokes render as crisp straight/slightly bowed pen strokes.
  */
 
+import { WAYNE_GLYPHS } from './glyphs-wayne.js';
+import { CJ_GLYPHS } from './glyphs-cj.js';
+
 export const BASE_GLYPHS = {
   // ================= LOWERCASE a - z =================
   a: [
@@ -1332,13 +1335,24 @@ export function saveCustomGlyphs(customMap) {
   }
 }
 
-export function getGlyphVariants(char, customGlyphs = {}) {
+export const HAND_PROFILES = {
+  daniel: BASE_GLYPHS,
+  wayne: WAYNE_GLYPHS,
+  cj: CJ_GLYPHS
+};
+
+export function getGlyphVariants(char, customGlyphs = {}, handProfile = 'daniel', dynamicProfiles = null) {
   if (customGlyphs && customGlyphs[char] && customGlyphs[char].length > 0) {
     return customGlyphs[char];
   }
+  const dynSet = dynamicProfiles && dynamicProfiles[handProfile];
+  if (dynSet && dynSet[char] && dynSet[char].length > 0) return dynSet[char];
+
+  const profileSet = HAND_PROFILES[handProfile];
+  if (profileSet && profileSet[char]) return profileSet[char];
   if (BASE_GLYPHS[char]) return BASE_GLYPHS[char];
   // Smart fallbacks for curly quotes, etc.
-  if (char === '’' || char === '‘') return BASE_GLYPHS["'"];
-  if (char === '“' || char === '”') return BASE_GLYPHS['"'];
+  if (char === '’' || char === '‘') return (dynSet && dynSet["'"]) || (profileSet && profileSet["'"]) || BASE_GLYPHS["'"];
+  if (char === '“' || char === '”') return (dynSet && dynSet['"']) || (profileSet && profileSet['"']) || BASE_GLYPHS['"'];
   return null;
 }

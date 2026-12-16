@@ -25,6 +25,24 @@
       </div>
 
       <div class="topbar-actions">
+        <button id="btnOpenDocs" class="btn btn-ghost" title="Saved documents & Appwrite TablesDB cloud sync">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/>
+            <polyline points="14 2 14 8 20 8"/>
+          </svg>
+          <span>Docs</span>
+          <span id="cloudStatusDot" class="status-dot offline" title="Cloud sync status"></span>
+        </button>
+
+        <button id="btnOpenImport" class="btn btn-secondary" title="Upload & clone handwriting from a photo or calibration sheet">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="17 8 12 3 7 8"/>
+            <line x1="12" x2="12" y1="3" y2="15"/>
+          </svg>
+          <span>Import Hand</span>
+        </button>
+
         <button id="btnRandomize" class="btn btn-ghost" title="Generate fresh organic hand variations">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
@@ -142,6 +160,16 @@
                   <span class="paper-card-title">Ruled White</span>
                   <span class="paper-card-sub">Intermediate pad</span>
                 </button>
+                <button type="button" class="paper-card" data-paper="cream-notebook">
+                  <span class="swatch swatch-cream"></span>
+                  <span class="paper-card-title">Cream Notebook</span>
+                  <span class="paper-card-sub">Warm ivory ruled</span>
+                </button>
+                <button type="button" class="paper-card" data-paper="grid-pad">
+                  <span class="swatch swatch-grid"></span>
+                  <span class="paper-card-title">Engineering Grid</span>
+                  <span class="paper-card-sub">Graphing pad</span>
+                </button>
               </div>
             </div>
 
@@ -149,15 +177,25 @@
               <label class="control-label" for="pageFormatSelect">Sheet Format / Proportions</label>
               <select id="pageFormatSelect" class="select-input">
                 <option value="half-crosswise">1/2 Crosswise (Photo Match)</option>
-                <option value="portrait-letter">Full Sheet (Letter Portrait)</option>
+                <option value="portrait-letter" selected>Full Sheet (Letter Portrait)</option>
                 <option value="a4-portrait">A4 Bond (Portrait)</option>
                 <option value="half-lengthwise">1/2 Lengthwise Pad</option>
               </select>
             </div>
 
             <div class="control-row-toggle">
+              <label for="toggleFlatScan">Flat Scanned Paper Only (No Background)</label>
+              <input type="checkbox" id="toggleFlatScan" class="switch" />
+            </div>
+
+            <div class="control-row-toggle">
               <label for="toggleMarginLine">Show Red Left Margin Line</label>
               <input type="checkbox" id="toggleMarginLine" class="switch" />
+            </div>
+
+            <div class="control-row-toggle">
+              <label for="toggleTopTearEdge">Top Perforated Pad Tear Edge</label>
+              <input type="checkbox" id="toggleTopTearEdge" class="switch" />
             </div>
 
             <div class="slider-control">
@@ -175,6 +213,22 @@
               </div>
               <input type="range" id="sliderPaperGrain" min="0" max="180" step="5" value="100" />
             </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderPaperCrease">Center Fold Crease</label>
+                <span id="valPaperCrease" class="slider-val">14%</span>
+              </div>
+              <input type="range" id="sliderPaperCrease" min="0" max="100" step="2" value="14" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderBleedThrough">Back-Page Ghost Bleed-Through</label>
+                <span id="valBleedThrough" class="slider-val">12%</span>
+              </div>
+              <input type="range" id="sliderBleedThrough" min="0" max="100" step="2" value="12" />
+            </div>
           </div>
 
           <!-- TAB 2: LIGHTING & PHOTO REALISM -->
@@ -187,6 +241,7 @@
                 <button type="button" class="chip" data-lighting="warm-lamp">Warm Lamp</button>
                 <button type="button" class="chip" data-lighting="overhead-phone">Phone Shadow</button>
                 <button type="button" class="chip" data-lighting="clean-scan">Clean Scan</button>
+                <button type="button" class="chip" data-lighting="flat-scan">Flat Scan (Paper Only)</button>
               </div>
             </div>
 
@@ -262,6 +317,22 @@
 
             <div class="slider-control">
               <div class="slider-head">
+                <label for="sliderContrast">Paper &amp; Ink Contrast</label>
+                <span id="valContrast" class="slider-val">+0</span>
+              </div>
+              <input type="range" id="sliderContrast" min="-40" max="50" step="2" value="0" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderSaturation">Paper Color Vibrancy</label>
+                <span id="valSaturation" class="slider-val">+0</span>
+              </div>
+              <input type="range" id="sliderSaturation" min="-50" max="50" step="2" value="0" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
                 <label for="sliderVignette">Camera Lens Vignette</label>
                 <span id="valVignette" class="slider-val">24%</span>
               </div>
@@ -274,6 +345,30 @@
                 <span id="valCameraGrain" class="slider-val">22%</span>
               </div>
               <input type="range" id="sliderCameraGrain" min="0" max="80" step="2" value="22" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderPenEmboss">Pen-Dent Paper Embossing</label>
+                <span id="valPenEmboss" class="slider-val">48%</span>
+              </div>
+              <input type="range" id="sliderPenEmboss" min="0" max="100" step="2" value="48" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderInkSheen">Ballpoint / Gel Ink Specular Sheen</label>
+                <span id="valInkSheen" class="slider-val">42%</span>
+              </div>
+              <input type="range" id="sliderInkSheen" min="0" max="100" step="2" value="42" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderLensSoftness">Smartphone Edge Lens Softness</label>
+                <span id="valLensSoftness" class="slider-val">28%</span>
+              </div>
+              <input type="range" id="sliderLensSoftness" min="0" max="100" step="2" value="28" />
             </div>
 
             <div class="slider-control">
@@ -305,6 +400,14 @@
                 <button type="button" class="ink-chip" data-ink="navy-gel">
                   <span class="ink-dot" style="background:#142244"></span>
                   <span>Blue-Black Gel</span>
+                </button>
+                <button type="button" class="ink-chip" data-ink="fountain-blue-black">
+                  <span class="ink-dot" style="background:#16203e"></span>
+                  <span>Fountain Pen</span>
+                </button>
+                <button type="button" class="ink-chip" data-ink="fineliner-04">
+                  <span class="ink-dot" style="background:#141518"></span>
+                  <span>0.4mm Fineliner</span>
                 </button>
                 <button type="button" class="ink-chip" data-ink="pencil">
                   <span class="ink-dot" style="background:#46484b"></span>
@@ -386,26 +489,41 @@
               <div class="control-label">Handwriting Mood Preset</div>
               <div class="chip-grid" id="stylePresetGrid">
                 <button type="button" class="chip active" data-style="daniel-natural">Daniel's Stroke</button>
+                <button type="button" class="chip" data-style="wayne-hand">Wayne's Hand</button>
+                <button type="button" class="chip" data-style="cj-hand">CJ's Hand</button>
                 <button type="button" class="chip" data-style="highly-irregular">Highly Irregular</button>
                 <button type="button" class="chip" data-style="rushed-notes">Rushed Notes</button>
                 <button type="button" class="chip" data-style="neat-careful">Neat &amp; Careful</button>
               </div>
             </div>
 
+            <div id="importedProfilesGroup" class="control-group hidden">
+              <div class="control-label">Your Imported Hands (TablesDB)</div>
+              <div class="chip-grid" id="importedProfileGrid"></div>
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderCursiveJoin">Cursive Co-articulation Flow</label>
+                <span id="valCursiveJoin" class="slider-val">0%</span>
+              </div>
+              <input type="range" id="sliderCursiveJoin" min="0" max="100" step="2" value="0" />
+            </div>
+
             <div class="slider-control">
               <div class="slider-head">
                 <label for="sliderFloatingWords">Floating Words &amp; Letters</label>
-                <span id="valFloatingWords" class="slider-val">26%</span>
+                <span id="valFloatingWords" class="slider-val">62%</span>
               </div>
-              <input type="range" id="sliderFloatingWords" min="0" max="100" step="2" value="26" />
+              <input type="range" id="sliderFloatingWords" min="0" max="100" step="2" value="62" />
             </div>
 
             <div class="slider-control">
               <div class="slider-head">
                 <label for="sliderIrregularity">Shape &amp; Stroke Irregularity</label>
-                <span id="valIrregularity" class="slider-val">48%</span>
+                <span id="valIrregularity" class="slider-val">56%</span>
               </div>
-              <input type="range" id="sliderIrregularity" min="0" max="100" step="2" value="48" />
+              <input type="range" id="sliderIrregularity" min="0" max="100" step="2" value="56" />
             </div>
 
             <div class="slider-control">
@@ -427,17 +545,17 @@
             <div class="slider-control">
               <div class="slider-head">
                 <label for="sliderBaselineJitter">Baseline Bounce &amp; Wave</label>
-                <span id="valBaselineJitter" class="slider-val">38%</span>
+                <span id="valBaselineJitter" class="slider-val">32%</span>
               </div>
-              <input type="range" id="sliderBaselineJitter" min="0" max="100" step="2" value="38" />
+              <input type="range" id="sliderBaselineJitter" min="0" max="100" step="2" value="32" />
             </div>
 
             <div class="slider-control">
               <div class="slider-head">
                 <label for="sliderSizeVariance">Letter Size Randomness</label>
-                <span id="valSizeVariance" class="slider-val">32%</span>
+                <span id="valSizeVariance" class="slider-val">42%</span>
               </div>
-              <input type="range" id="sliderSizeVariance" min="0" max="100" step="2" value="32" />
+              <input type="range" id="sliderSizeVariance" min="0" max="100" step="2" value="42" />
             </div>
 
             <div class="slider-control">
@@ -454,6 +572,30 @@
                 <span id="valPenMistakes" class="slider-val">34%</span>
               </div>
               <input type="range" id="sliderPenMistakes" min="0" max="100" step="2" value="34" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderWordTiltJitter">Word Slant &amp; Tilt Randomness</label>
+                <span id="valWordTiltJitter" class="slider-val">36%</span>
+              </div>
+              <input type="range" id="sliderWordTiltJitter" min="0" max="100" step="2" value="36" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderPressureVariance">Stroke Pressure Randomness</label>
+                <span id="valPressureVariance" class="slider-val">42%</span>
+              </div>
+              <input type="range" id="sliderPressureVariance" min="0" max="100" step="2" value="42" />
+            </div>
+
+            <div class="slider-control">
+              <div class="slider-head">
+                <label for="sliderInkSmudge">Ink Smudge &amp; Hand Drag</label>
+                <span id="valInkSmudge" class="slider-val">24%</span>
+              </div>
+              <input type="range" id="sliderInkSmudge" min="0" max="100" step="2" value="24" />
             </div>
 
             <div class="slider-control">
@@ -522,18 +664,21 @@
         <div class="glyph-draw-area">
           <div class="glyph-draw-header">
             <span>Drawing: <strong id="activeGlyphLabel">a</strong></span>
-            <span class="guide-legend">
-              <i class="dot-asc"></i> Ascender
-              <i class="dot-xh"></i> x-height
-              <i class="dot-base"></i> Baseline
-            </span>
+            <div class="variant-pills" id="glyphVariantPills"></div>
+          </div>
+          <div class="guide-legend">
+            <i class="dot-asc"></i> Ascender
+            <i class="dot-xh"></i> x-height
+            <i class="dot-base"></i> Baseline
+            <span class="pressure-hint">• Stylus pressure supported</span>
           </div>
           <canvas id="glyphDrawCanvas" width="320" height="320"></canvas>
           <div class="glyph-draw-actions">
             <button id="btnGlyphUndo" type="button" class="btn btn-ghost">Undo Stroke</button>
             <button id="btnGlyphClear" type="button" class="btn btn-ghost">Clear Pad</button>
+            <button id="btnGlyphAddVariant" type="button" class="btn btn-ghost">+ Add Variant</button>
             <button id="btnGlyphResetOne" type="button" class="btn btn-ghost">Reset Letter</button>
-            <button id="btnGlyphSave" type="button" class="btn btn-primary">Save Letter</button>
+            <button id="btnGlyphSave" type="button" class="btn btn-primary" style="grid-column: span 2;">Save Letter Variant</button>
           </div>
         </div>
       </div>
@@ -541,6 +686,144 @@
       <div class="modal-foot">
         <button id="btnGlyphResetAll" type="button" class="btn btn-ghost danger">Reset All Custom Letters</button>
         <button id="btnGlyphDone" type="button" class="btn btn-secondary">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Handwriting Upload & AI Import Wizard Modal -->
+  <div id="importModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <div>
+          <h2 id="importModalTitle">Import Your Handwriting — Hybrid AI + Local CV Studio</h2>
+          <p class="modal-sub">Upload a Calibration Sheet (highest fidelity, 100% offline) or any real handwriting photo to clone your strokes &amp; style.</p>
+        </div>
+        <button id="btnCloseImportModal" class="icon-btn" title="Close">&times;</button>
+      </div>
+
+      <div class="import-modal-body">
+        <div class="import-col-left">
+          <div class="control-group">
+            <div class="control-label">1. Import Mode</div>
+            <div class="mode-cards">
+              <button type="button" class="mode-card active" data-import-mode="calibration">
+                <strong>Calibration Sheet</strong>
+                <span>100% Private Local CV • Highest fidelity</span>
+              </button>
+              <button type="button" class="mode-card" data-import-mode="freeform">
+                <strong>Any Handwriting Photo</strong>
+                <span>Freeform notes + AI / CV alignment</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="calibrationDownloadRow" class="info-banner">
+            <div>
+              <strong>Need the 1-page template?</strong>
+              <p>Print or write on a tablet with dark ink, then photograph flat with all 4 corner squares visible.</p>
+            </div>
+            <button id="btnDownloadTemplate" type="button" class="btn btn-secondary">Download PNG</button>
+          </div>
+
+          <div id="freeformAiConfig" class="control-group hidden">
+            <label class="control-label" for="aiProviderSelect">2. Privacy &amp; AI Engine</label>
+            <select id="aiProviderSelect" class="select-input">
+              <option value="groq" selected>Groq Qwen 3.8 Vision (ZDR Cloud • Recommended)</option>
+              <option value="local-cv">Local CV Only (100% Private • Instant • Manual Text)</option>
+              <option value="local-browser">In-Browser WebGPU TrOCR (100% Private • ~64MB On-Device)</option>
+              <option value="local-llm">Local LM Studio / Ollama VLM (100% Private Localhost GPU)</option>
+              <option value="cloudflare">Cloudflare Workers AI Llama 4 (Edge ZDR via Appwrite)</option>
+            </select>
+            <div id="aiPrivacyBadge" class="privacy-pill">Zero Cloud • Offline</div>
+
+            <div id="localLlmFields" class="hidden" style="display:flex; flex-direction:column; gap:6px; margin-top:4px;">
+              <label class="sr-only" for="inputLocalLlmUrl">Local VLM Server URL</label>
+              <input id="inputLocalLlmUrl" type="text" class="text-input" placeholder="http://localhost:1234/v1" value="http://localhost:1234/v1" />
+              <label class="sr-only" for="inputLocalLlmModel">Local VLM Model Name</label>
+              <input id="inputLocalLlmModel" type="text" class="text-input" placeholder="qwen2.5-vl-7b-instruct" value="qwen2.5-vl-7b-instruct" />
+            </div>
+
+            <div id="manualTranscriptBox" style="margin-top:4px;">
+              <label class="control-label" for="importTranscriptInput">Optional Exact Text Written in Photo (boosts accuracy)</label>
+              <textarea id="importTranscriptInput" rows="3" class="text-input" placeholder="Type what you wrote line-by-line (required for Local CV Only, optional for AI modes)..."></textarea>
+            </div>
+          </div>
+
+          <div class="control-group">
+            <label class="control-label" for="importFileInput">3. Upload Handwriting Image</label>
+            <label class="dropzone" id="importDropzone">
+              <input type="file" id="importFileInput" accept="image/png,image/jpeg,image/webp" class="hidden" />
+              <span id="importFileLabel">Click to choose or drop PNG / JPG photo here</span>
+              <span class="dropzone-sub">EXIF GPS/camera metadata stripped automatically</span>
+            </label>
+          </div>
+
+          <button id="btnRunImport" type="button" class="btn btn-primary" disabled style="width:100%; justify-content:center; height:34px;">
+            Extract &amp; Vectorize Handwriting
+          </button>
+
+          <div id="importProgressText" class="import-status hidden"></div>
+        </div>
+
+        <div class="import-col-right">
+          <div class="section-head">
+            <span class="control-label">Extracted Vector Glyphs &amp; Style DNA</span>
+            <span id="importSummaryPill" class="meta-pill">Waiting for image</span>
+          </div>
+          <div id="importStyleDnaBar" class="dna-bar hidden"></div>
+          <div id="importGlyphPreviewGrid" class="import-glyph-grid">
+            <div class="empty-state">Upload a filled Calibration Sheet or handwritten note photo to inspect traced vector strokes &amp; pressure ribbons here.</div>
+          </div>
+
+          <div class="import-save-row">
+            <label class="sr-only" for="inputProfileName">Hand Profile Name</label>
+            <input id="inputProfileName" type="text" class="text-input" placeholder="Name this hand profile (e.g. My Gel Pen)" value="My Imported Hand" />
+            <button id="btnSaveImportedProfile" type="button" class="btn btn-primary" disabled>Save &amp; Apply</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Documents & Appwrite TablesDB Cloud Sync Drawer Modal -->
+  <div id="docsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="docsModalTitle">
+    <div class="modal-card" style="width:min(640px, 100%);">
+      <div class="modal-head">
+        <div>
+          <h2 id="docsModalTitle">Saved Documents &amp; Appwrite TablesDB</h2>
+          <p id="cloudAccountSummary" class="modal-sub">Connecting to Appwrite TablesDB...</p>
+        </div>
+        <button id="btnCloseDocsModal" class="icon-btn" title="Close">&times;</button>
+      </div>
+
+      <div class="docs-modal-body">
+        <div class="docs-save-bar">
+          <label class="sr-only" for="inputDocTitle">Document Title</label>
+          <input id="inputDocTitle" type="text" class="text-input" placeholder="Document title..." value="Untitled Note" />
+          <button id="btnSaveDocNow" type="button" class="btn btn-primary">Save Current</button>
+        </div>
+
+        <div id="docsList" class="docs-list">
+          <div class="empty-state">No saved documents yet. Click "Save Current" to save to your browser's local offline cache.</div>
+        </div>
+
+        <hr class="sep" />
+
+        <div class="account-box">
+          <div class="control-label">Cloud Sync Account (Optional Multi-Device Sync)</div>
+          <form id="accountAuthForm" class="account-grid" autocomplete="on">
+            <label class="sr-only" for="inputAuthEmail">Email address</label>
+            <input id="inputAuthEmail" type="email" class="text-input" autocomplete="email" placeholder="Email address" />
+            <label class="sr-only" for="inputAuthPassword">Password</label>
+            <input id="inputAuthPassword" type="password" class="text-input" autocomplete="current-password" placeholder="Password (min 8 chars)" />
+            <button id="btnAuthSignIn" type="submit" class="btn btn-secondary">Sign In</button>
+            <button id="btnAuthRegister" type="button" class="btn btn-primary">Link / Register</button>
+          </form>
+          <div id="accountSignedInRow" class="hidden" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <span id="signedInEmailText" class="modal-sub"></span>
+            <button id="btnAuthSignOut" type="button" class="btn btn-ghost danger">Sign Out</button>
+          </div>
+        </div>
       </div>
     </div>
   </div>

@@ -5,7 +5,11 @@
 import { BASE_GLYPHS, loadCustomGlyphs, saveCustomGlyphs } from './glyphs.js';
 import { PAPER_PRESETS } from './paper.js';
 import { LIGHTING_PRESETS } from './lighting.js';
-import { renderHandwritingPage, STYLE_PRESETS } from './engine.js';
+import { INK_PRESETS, renderHandwritingPage, STYLE_PRESETS } from './engine.js';
+import { initAppwriteSession } from './db/appwrite-client.js';
+import { HandProfileRepo } from './db/repositories.js';
+import { initDocsDrawer } from './db/docs-ui.js';
+import { initImportWizard } from './import/import-ui.js';
 
 const DEFAULT_SAMPLE_TEXT = `Daniel D. Bobis
 Answer :
@@ -19,10 +23,12 @@ const state = {
   zoomMode: 'fit',
 
   paperType: 'yellow-pad',
-  pageFormat: 'half-crosswise',
+  pageFormat: 'portrait-letter',
   showMarginLine: false,
+  topTearEdge: false,
   topMarginRatio: 0.165,
   paperTextureStrength: 1.0,
+  bleedThrough: 0.12,
 
   inkType: 'black-ballpoint',
   fontSize: 17.5,
@@ -35,22 +41,31 @@ const state = {
   leftMarginPx: 44,
   rightMarginPx: 42,
 
+  handProfile: 'daniel',
+  cursiveJoin: 0,
   slantDeg: 1.5,
   messiness: 0.24,
-  irregularity: 0.48,
-  floatingWords: 0.26,
+  irregularity: 0.56,
+  floatingWords: 0.62,
   spacingChaos: 0.08,
-  baselineJitter: 0.38,
+  baselineJitter: 0.32,
   lineStartWobble: 0.68,
-  sizeVariance: 0.32,
+  sizeVariance: 0.42,
   penMistakes: 0.34,
+  wordTiltJitter: 0.36,
+  pressureVariance: 0.42,
+  inkSmudge: 0.24,
   naturalQuirks: true,
 
   lighting: { ...LIGHTING_PRESETS['natural-desk'] }
 };
 
+let lastDeskLighting = { ...LIGHTING_PRESETS['natural-desk'] };
+
 let customGlyphs = loadCustomGlyphs();
 let customGlyphVersion = 1;
+const dynamicProfiles = {}; // { [profileId]: { [char]: [{ w, strokes, ... }] } }
+let importedProfileRecords = [];
 let renderTimer = null;
 let renderWorker = null;
 let workerReady = false;
@@ -121,11 +136,17 @@ const els = {
 
   // Paper
   pageFormatSelect: document.getElementById('pageFormatSelect'),
+  toggleFlatScan: document.getElementById('toggleFlatScan'),
   toggleMarginLine: document.getElementById('toggleMarginLine'),
+  toggleTopTearEdge: document.getElementById('toggleTopTearEdge'),
   sliderHeaderRatio: document.getElementById('sliderHeaderRatio'),
   valHeaderRatio: document.getElementById('valHeaderRatio'),
   sliderPaperGrain: document.getElementById('sliderPaperGrain'),
   valPaperGrain: document.getElementById('valPaperGrain'),
+  sliderPaperCrease: document.getElementById('sliderPaperCrease'),
+  valPaperCrease: document.getElementById('valPaperCrease'),
+  sliderBleedThrough: document.getElementById('sliderBleedThrough'),
+  valBleedThrough: document.getElementById('valBleedThrough'),
 
   // Lighting
   togglePhotoFrame: document.getElementById('togglePhotoFrame'),
@@ -145,10 +166,20 @@ const els = {
   valWarmth: document.getElementById('valWarmth'),
   sliderExposure: document.getElementById('sliderExposure'),
   valExposure: document.getElementById('valExposure'),
+  sliderContrast: document.getElementById('sliderContrast'),
+  valContrast: document.getElementById('valContrast'),
+  sliderSaturation: document.getElementById('sliderSaturation'),
+  valSaturation: document.getElementById('valSaturation'),
   sliderVignette: document.getElementById('sliderVignette'),
   valVignette: document.getElementById('valVignette'),
   sliderCameraGrain: document.getElementById('sliderCameraGrain'),
   valCameraGrain: document.getElementById('valCameraGrain'),
+  sliderPenEmboss: document.getElementById('sliderPenEmboss'),
+  valPenEmboss: document.getElementById('valPenEmboss'),
+  sliderInkSheen: document.getElementById('sliderInkSheen'),
+  valInkSheen: document.getElementById('valInkSheen'),
+  sliderLensSoftness: document.getElementById('sliderLensSoftness'),
+  valLensSoftness: document.getElementById('valLensSoftness'),
   sliderTilt: document.getElementById('sliderTilt'),
   valTilt: document.getElementById('valTilt'),
 
@@ -171,6 +202,10 @@ const els = {
   valRightMargin: document.getElementById('valRightMargin'),
 
   // Naturalness
+  importedProfilesGroup: document.getElementById('importedProfilesGroup'),
+  importedProfileGrid: document.getElementById('importedProfileGrid'),
+  sliderCursiveJoin: document.getElementById('sliderCursiveJoin'),
+  valCursiveJoin: document.getElementById('valCursiveJoin'),
   sliderFloatingWords: document.getElementById('sliderFloatingWords'),
   valFloatingWords: document.getElementById('valFloatingWords'),
   sliderIrregularity: document.getElementById('sliderIrregularity'),
@@ -179,6 +214,12 @@ const els = {
   valSpacingChaos: document.getElementById('valSpacingChaos'),
   sliderPenMistakes: document.getElementById('sliderPenMistakes'),
   valPenMistakes: document.getElementById('valPenMistakes'),
+  sliderWordTiltJitter: document.getElementById('sliderWordTiltJitter'),
+  valWordTiltJitter: document.getElementById('valWordTiltJitter'),
+  sliderPressureVariance: document.getElementById('sliderPressureVariance'),
+  valPressureVariance: document.getElementById('valPressureVariance'),
+  sliderInkSmudge: document.getElementById('sliderInkSmudge'),
+  valInkSmudge: document.getElementById('valInkSmudge'),
   sliderMessiness: document.getElementById('sliderMessiness'),
   valMessiness: document.getElementById('valMessiness'),
   sliderSlant: document.getElementById('sliderSlant'),
@@ -263,8 +304,10 @@ function snapshotConfig() {
     paperType: state.paperType,
     pageFormat: state.pageFormat,
     showMarginLine: state.showMarginLine,
+    topTearEdge: state.topTearEdge,
     topMarginRatio: state.topMarginRatio,
     paperTextureStrength: state.paperTextureStrength,
+    bleedThrough: state.bleedThrough,
     inkType: state.inkType,
     fontSize: state.fontSize,
     penThickness: state.penThickness,
@@ -274,6 +317,8 @@ function snapshotConfig() {
     wordSpacing: state.wordSpacing,
     leftMarginPx: state.leftMarginPx,
     rightMarginPx: state.rightMarginPx,
+    handProfile: state.handProfile,
+    cursiveJoin: state.cursiveJoin,
     slantDeg: state.slantDeg,
     messiness: state.messiness,
     irregularity: state.irregularity,
@@ -283,6 +328,9 @@ function snapshotConfig() {
     lineStartWobble: state.lineStartWobble,
     sizeVariance: state.sizeVariance,
     penMistakes: state.penMistakes,
+    wordTiltJitter: state.wordTiltJitter,
+    pressureVariance: state.pressureVariance,
+    inkSmudge: state.inkSmudge,
     naturalQuirks: state.naturalQuirks,
     lighting: { ...state.lighting }
   };
@@ -298,6 +346,7 @@ function renderNow() {
       pageIndex: state.currentPage,
       customGlyphs,
       customGlyphVersion,
+      dynamicProfiles,
       scale: PREVIEW_DPR
     });
     return;
@@ -310,7 +359,8 @@ function renderNow() {
     state.currentPage,
     customGlyphs,
     PREVIEW_DPR,
-    customGlyphVersion
+    customGlyphVersion,
+    dynamicProfiles
   );
   applyFrameMeta(result, false);
 }
@@ -371,6 +421,20 @@ function syncLightingUI() {
   els.deskStyleRow.style.display = l.photoFrame ? 'flex' : 'none';
   els.deskStyleSelect.value = l.deskStyle || 'office-desk';
 
+  const isFlatScan =
+    !l.photoFrame &&
+    Math.abs(l.tiltDeg || 0) < 0.05 &&
+    (l.shadowDepth || 0) <= 0.01 &&
+    (l.paperRipple || 0) <= 0.01 &&
+    (l.castShadow || 0) <= 0.01 &&
+    (l.vignette || 0) <= 0.01;
+  if (els.toggleFlatScan) {
+    els.toggleFlatScan.checked = isFlatScan;
+  }
+  if (els.canvasHolder) {
+    els.canvasHolder.classList.toggle('flat-scan-mode', !l.photoFrame);
+  }
+
   els.sliderLightAngle.value = l.lightAngle;
   els.valLightAngle.textContent = `${Math.round(l.lightAngle)}°`;
 
@@ -392,11 +456,40 @@ function syncLightingUI() {
   els.sliderExposure.value = Math.round(l.exposure * 100);
   els.valExposure.textContent = `${l.exposure >= 0 ? '+' : ''}${Math.round(l.exposure * 100)}`;
 
+  const cVal = Math.round((l.contrast || 0) * 100);
+  els.sliderContrast.value = cVal;
+  els.valContrast.textContent = `${cVal >= 0 ? '+' : ''}${cVal}`;
+
+  const sVal = Math.round((l.saturation || 0) * 100);
+  els.sliderSaturation.value = sVal;
+  els.valSaturation.textContent = `${sVal >= 0 ? '+' : ''}${sVal}`;
+
   els.sliderVignette.value = Math.round(l.vignette * 100);
   els.valVignette.textContent = `${Math.round(l.vignette * 100)}%`;
 
   els.sliderCameraGrain.value = Math.round(l.cameraGrain * 100);
   els.valCameraGrain.textContent = `${Math.round(l.cameraGrain * 100)}%`;
+
+  if (els.sliderPenEmboss) {
+    const emb = Math.round((l.penEmboss ?? 0.48) * 100);
+    els.sliderPenEmboss.value = emb;
+    els.valPenEmboss.textContent = `${emb}%`;
+  }
+  if (els.sliderInkSheen) {
+    const sh = Math.round((l.inkSheen ?? 0.42) * 100);
+    els.sliderInkSheen.value = sh;
+    els.valInkSheen.textContent = `${sh}%`;
+  }
+  if (els.sliderLensSoftness) {
+    const ls = Math.round((l.lensSoftness ?? 0.28) * 100);
+    els.sliderLensSoftness.value = ls;
+    els.valLensSoftness.textContent = `${ls}%`;
+  }
+  if (els.sliderPaperCrease) {
+    const cr = Math.round((l.paperCrease ?? 0.14) * 100);
+    els.sliderPaperCrease.value = cr;
+    els.valPaperCrease.textContent = `${cr}%`;
+  }
 
   els.sliderTilt.value = l.tiltDeg;
   els.valTilt.textContent = `${Number(l.tiltDeg).toFixed(1)}°`;
@@ -406,6 +499,16 @@ function syncLightingUI() {
 function syncNaturalnessUI() {
   els.sliderFontSize.value = state.fontSize;
   els.valFontSize.textContent = `${state.fontSize.toFixed(1)}px`;
+
+  els.sliderPenThickness.value = state.penThickness;
+  els.valPenThickness.textContent = `${state.penThickness.toFixed(2)}×`;
+
+  els.sliderInkDarkness.value = Math.round(state.inkDarkness * 100);
+  els.valInkDarkness.textContent = `${Math.round(state.inkDarkness * 100)}%`;
+
+  document.querySelectorAll('#inkPresetGrid .ink-chip').forEach((c) => {
+    c.classList.toggle('active', c.dataset.ink === state.inkType);
+  });
 
   els.sliderLineSpacing.value = state.lineSpacing;
   els.valLineSpacing.textContent = `${state.lineSpacing}px`;
@@ -419,6 +522,20 @@ function syncNaturalnessUI() {
   els.sliderFloatingWords.value = Math.round(state.floatingWords * 100);
   els.valFloatingWords.textContent = `${Math.round(state.floatingWords * 100)}%`;
 
+  if (els.sliderCursiveJoin) {
+    const cj = Math.round((state.cursiveJoin || 0) * 100);
+    els.sliderCursiveJoin.value = cj;
+    els.valCursiveJoin.textContent = `${cj}%`;
+  }
+  if (els.sliderBleedThrough) {
+    const bt = Math.round((state.bleedThrough || 0) * 100);
+    els.sliderBleedThrough.value = bt;
+    els.valBleedThrough.textContent = `${bt}%`;
+  }
+  if (els.toggleTopTearEdge) {
+    els.toggleTopTearEdge.checked = !!state.topTearEdge;
+  }
+
   els.sliderIrregularity.value = Math.round(state.irregularity * 100);
   els.valIrregularity.textContent = `${Math.round(state.irregularity * 100)}%`;
 
@@ -427,6 +544,15 @@ function syncNaturalnessUI() {
 
   els.sliderPenMistakes.value = Math.round(state.penMistakes * 100);
   els.valPenMistakes.textContent = `${Math.round(state.penMistakes * 100)}%`;
+
+  els.sliderWordTiltJitter.value = Math.round(state.wordTiltJitter * 100);
+  els.valWordTiltJitter.textContent = `${Math.round(state.wordTiltJitter * 100)}%`;
+
+  els.sliderPressureVariance.value = Math.round(state.pressureVariance * 100);
+  els.valPressureVariance.textContent = `${Math.round(state.pressureVariance * 100)}%`;
+
+  els.sliderInkSmudge.value = Math.round(state.inkSmudge * 100);
+  els.valInkSmudge.textContent = `${Math.round(state.inkSmudge * 100)}%`;
 
   els.sliderMessiness.value = Math.round(state.messiness * 100);
   els.valMessiness.textContent = `${Math.round(state.messiness * 100)}%`;
@@ -454,6 +580,7 @@ function syncNaturalnessUI() {
 // ================= WIRE UP CONTROLS =================
 function initControls() {
   els.textInput.value = state.text;
+  els.pageFormatSelect.value = state.pageFormat;
   updateStats();
   updateCustomBadge();
   syncLightingUI();
@@ -509,6 +636,14 @@ function initControls() {
       els.sliderHeaderRatio.value = (state.topMarginRatio * 100).toFixed(1);
       els.valHeaderRatio.textContent = `${Math.round(state.topMarginRatio * 100)}%`;
 
+      // Snap line spacing to Engineering Grid pitch so baselines sit cleanly on grid rows
+      if (preset.grid && preset.defaultLineSpacingPx) {
+        state.lineSpacing = preset.defaultLineSpacingPx;
+        els.sliderLineSpacing.value = state.lineSpacing;
+        els.valLineSpacing.textContent = `${state.lineSpacing}px`;
+      }
+      updateRangeFills();
+
       // Auto-switch to portrait for bond paper if user picks bond
       if (id === 'bond-white' && state.pageFormat === 'half-crosswise') {
         state.pageFormat = 'portrait-letter';
@@ -524,9 +659,44 @@ function initControls() {
     scheduleRender(true);
   });
 
+  els.toggleFlatScan.addEventListener('change', () => {
+    const enableFlat = els.toggleFlatScan.checked;
+    if (enableFlat) {
+      if (state.lighting.photoFrame) {
+        lastDeskLighting = { ...state.lighting };
+      }
+      state.lighting = { ...LIGHTING_PRESETS['flat-scan'] };
+    } else {
+      state.lighting = { ...lastDeskLighting, photoFrame: true };
+    }
+    const targetId = state.lighting.id || (enableFlat ? 'flat-scan' : 'natural-desk');
+    document.querySelectorAll('#lightingPresetGrid .chip').forEach((c) => {
+      c.classList.toggle('active', c.dataset.lighting === targetId);
+    });
+    syncLightingUI();
+    scheduleRender(true);
+  });
+
   els.toggleMarginLine.addEventListener('change', () => {
     state.showMarginLine = els.toggleMarginLine.checked;
     scheduleRender(true);
+  });
+
+  els.toggleTopTearEdge?.addEventListener('change', () => {
+    state.topTearEdge = els.toggleTopTearEdge.checked;
+    scheduleRender(true);
+  });
+
+  els.sliderPaperCrease?.addEventListener('input', () => {
+    state.lighting.paperCrease = parseFloat(els.sliderPaperCrease.value) / 100;
+    els.valPaperCrease.textContent = `${els.sliderPaperCrease.value}%`;
+    scheduleRender();
+  });
+
+  els.sliderBleedThrough?.addEventListener('input', () => {
+    state.bleedThrough = parseFloat(els.sliderBleedThrough.value) / 100;
+    els.valBleedThrough.textContent = `${els.sliderBleedThrough.value}%`;
+    scheduleRender();
   });
 
   els.sliderHeaderRatio.addEventListener('input', () => {
@@ -555,6 +725,12 @@ function initControls() {
   els.togglePhotoFrame.addEventListener('change', () => {
     state.lighting.photoFrame = els.togglePhotoFrame.checked;
     els.deskStyleRow.style.display = state.lighting.photoFrame ? 'flex' : 'none';
+    if (els.canvasHolder) {
+      els.canvasHolder.classList.toggle('flat-scan-mode', !state.lighting.photoFrame);
+    }
+    if (els.toggleFlatScan && state.lighting.photoFrame) {
+      els.toggleFlatScan.checked = false;
+    }
     scheduleRender(true);
   });
 
@@ -579,8 +755,13 @@ function initControls() {
   bindLightSlider(els.sliderPaperRipple, els.valPaperRipple, 'paperRipple', 0.01);
   bindLightSlider(els.sliderWarmth, els.valWarmth, 'warmth', 0.01, (v) => `${v >= 0 ? '+' : ''}${Math.round(v)}`);
   bindLightSlider(els.sliderExposure, els.valExposure, 'exposure', 0.01, (v) => `${v >= 0 ? '+' : ''}${Math.round(v)}`);
+  bindLightSlider(els.sliderContrast, els.valContrast, 'contrast', 0.01, (v) => `${v >= 0 ? '+' : ''}${Math.round(v)}`);
+  bindLightSlider(els.sliderSaturation, els.valSaturation, 'saturation', 0.01, (v) => `${v >= 0 ? '+' : ''}${Math.round(v)}`);
   bindLightSlider(els.sliderVignette, els.valVignette, 'vignette', 0.01);
   bindLightSlider(els.sliderCameraGrain, els.valCameraGrain, 'cameraGrain', 0.01);
+  if (els.sliderPenEmboss) bindLightSlider(els.sliderPenEmboss, els.valPenEmboss, 'penEmboss', 0.01);
+  if (els.sliderInkSheen) bindLightSlider(els.sliderInkSheen, els.valInkSheen, 'inkSheen', 0.01);
+  if (els.sliderLensSoftness) bindLightSlider(els.sliderLensSoftness, els.valLensSoftness, 'lensSoftness', 0.01);
   bindLightSlider(els.sliderTilt, els.valTilt, 'tiltDeg', 1, (v) => `${v.toFixed(1)}°`);
 
   // Ink presets
@@ -648,6 +829,12 @@ function initControls() {
       document.querySelectorAll('#stylePresetGrid .chip').forEach((c) => c.classList.remove('active'));
       chip.classList.add('active');
       const preset = STYLE_PRESETS[chip.dataset.style];
+      state.handProfile = preset.handProfile || 'daniel';
+      state.cursiveJoin = preset.cursiveJoin ?? 0;
+      if (preset.fontSize !== undefined) state.fontSize = preset.fontSize;
+      if (preset.penThickness !== undefined) state.penThickness = preset.penThickness;
+      if (preset.inkDarkness !== undefined) state.inkDarkness = preset.inkDarkness;
+      if (preset.inkType !== undefined) state.inkType = preset.inkType;
       state.slantDeg = preset.slantDeg;
       state.messiness = preset.messiness;
       state.irregularity = preset.irregularity;
@@ -657,12 +844,16 @@ function initControls() {
       state.lineStartWobble = preset.lineStartWobble;
       state.sizeVariance = preset.sizeVariance;
       state.penMistakes = preset.penMistakes;
+      if (preset.wordTiltJitter !== undefined) state.wordTiltJitter = preset.wordTiltJitter;
+      if (preset.pressureVariance !== undefined) state.pressureVariance = preset.pressureVariance;
+      if (preset.inkSmudge !== undefined) state.inkSmudge = preset.inkSmudge;
       if (preset.naturalQuirks !== undefined) {
         state.naturalQuirks = preset.naturalQuirks;
         els.toggleNaturalQuirks.checked = state.naturalQuirks;
       }
       state.letterSpacing = preset.letterSpacing;
       state.wordSpacing = preset.wordSpacing;
+      renderImportedProfilesBar();
       syncNaturalnessUI();
       scheduleRender(true);
     });
@@ -671,6 +862,12 @@ function initControls() {
   els.sliderFloatingWords.addEventListener('input', () => {
     state.floatingWords = parseFloat(els.sliderFloatingWords.value) / 100;
     els.valFloatingWords.textContent = `${els.sliderFloatingWords.value}%`;
+    scheduleRender();
+  });
+
+  els.sliderCursiveJoin?.addEventListener('input', () => {
+    state.cursiveJoin = parseFloat(els.sliderCursiveJoin.value) / 100;
+    els.valCursiveJoin.textContent = `${els.sliderCursiveJoin.value}%`;
     scheduleRender();
   });
 
@@ -689,6 +886,24 @@ function initControls() {
   els.sliderPenMistakes.addEventListener('input', () => {
     state.penMistakes = parseFloat(els.sliderPenMistakes.value) / 100;
     els.valPenMistakes.textContent = `${els.sliderPenMistakes.value}%`;
+    scheduleRender();
+  });
+
+  els.sliderWordTiltJitter.addEventListener('input', () => {
+    state.wordTiltJitter = parseFloat(els.sliderWordTiltJitter.value) / 100;
+    els.valWordTiltJitter.textContent = `${els.sliderWordTiltJitter.value}%`;
+    scheduleRender();
+  });
+
+  els.sliderPressureVariance.addEventListener('input', () => {
+    state.pressureVariance = parseFloat(els.sliderPressureVariance.value) / 100;
+    els.valPressureVariance.textContent = `${els.sliderPressureVariance.value}%`;
+    scheduleRender();
+  });
+
+  els.sliderInkSmudge.addEventListener('input', () => {
+    state.inkSmudge = parseFloat(els.sliderInkSmudge.value) / 100;
+    els.valInkSmudge.textContent = `${els.sliderInkSmudge.value}%`;
     scheduleRender();
   });
 
@@ -774,6 +989,7 @@ function initControls() {
           pages,
           customGlyphs,
           customGlyphVersion,
+          dynamicProfiles,
           scale,
           mimeType,
           quality
@@ -784,7 +1000,7 @@ function initControls() {
     const out = [];
     for (const pageIdx of pages) {
       const off = document.createElement('canvas');
-      renderHandwritingPage(off, state.text, state, pageIdx, customGlyphs, scale, customGlyphVersion);
+      renderHandwritingPage(off, state.text, state, pageIdx, customGlyphs, scale, customGlyphVersion, dynamicProfiles);
       const blob = await new Promise((res) => off.toBlob(res, mimeType, quality));
       out.push({ pageIdx, blob });
     }
@@ -884,13 +1100,77 @@ function initControls() {
   });
 }
 
-// ================= GLYPH LAB (CUSTOM LETTER EDITOR) =================
+// ================= DYNAMIC IMPORTED PROFILES (TablesDB) =================
+function applyImportedProfile(profile, glyphMap) {
+  if (!profile) return;
+  if (glyphMap) {
+    dynamicProfiles[profile.$id] = glyphMap;
+  }
+  state.handProfile = profile.$id;
+  const dna = profile.styleDna || {};
+  if (dna.slantDeg !== undefined) state.slantDeg = dna.slantDeg;
+  if (dna.cursiveJoin !== undefined) state.cursiveJoin = dna.cursiveJoin;
+  if (dna.letterSpacing !== undefined) state.letterSpacing = dna.letterSpacing;
+  if (dna.wordSpacing !== undefined) state.wordSpacing = dna.wordSpacing;
+  if (dna.pressureVariance !== undefined) state.pressureVariance = dna.pressureVariance;
+  if (dna.messiness !== undefined) state.messiness = dna.messiness;
+  if (dna.irregularity !== undefined) state.irregularity = dna.irregularity;
+  if (dna.floatingWords !== undefined) state.floatingWords = dna.floatingWords;
+  if (dna.baselineJitter !== undefined) state.baselineJitter = dna.baselineJitter;
+  if (dna.sizeVariance !== undefined) state.sizeVariance = dna.sizeVariance;
+  if (dna.inkType && INK_PRESETS[dna.inkType]) state.inkType = dna.inkType;
+
+  customGlyphVersion++;
+  document.querySelectorAll('#stylePresetGrid .chip').forEach((c) => c.classList.remove('active'));
+  renderImportedProfilesBar();
+  syncNaturalnessUI();
+  renderNow();
+}
+
+function renderImportedProfilesBar() {
+  if (!els.importedProfilesGroup || !els.importedProfileGrid) return;
+  if (!importedProfileRecords.length) {
+    els.importedProfilesGroup.classList.add('hidden');
+    return;
+  }
+  els.importedProfilesGroup.classList.remove('hidden');
+  els.importedProfileGrid.innerHTML = '';
+
+  for (const prof of importedProfileRecords) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'chip';
+    if (state.handProfile === prof.$id) btn.classList.add('active');
+    btn.textContent = prof.name || 'Imported Hand';
+    btn.title = `${prof.glyphCount || 0} glyphs (${prof.sourceType || 'custom'})`;
+    btn.addEventListener('click', async () => {
+      if (!dynamicProfiles[prof.$id]) {
+        dynamicProfiles[prof.$id] = await HandProfileRepo.loadProfileGlyphMap(prof.$id);
+      }
+      applyImportedProfile(prof, dynamicProfiles[prof.$id]);
+      showToast(`Activated hand profile "${prof.name}"`);
+    });
+    els.importedProfileGrid.appendChild(btn);
+  }
+}
+
+async function refreshImportedProfiles() {
+  try {
+    importedProfileRecords = await HandProfileRepo.listProfiles();
+    renderImportedProfilesBar();
+  } catch {
+    // offline safe
+  }
+}
+
+// ================= GLYPH LAB (MULTI-VARIANT + STYLUS PRESSURE) =================
 function initGlyphLab() {
   const modal = document.getElementById('glyphModal');
   const picker = document.getElementById('glyphPicker');
   const drawCanvas = document.getElementById('glyphDrawCanvas');
   const dCtx = drawCanvas.getContext('2d');
   const activeLabel = document.getElementById('activeGlyphLabel');
+  const variantPillsEl = document.getElementById('glyphVariantPills');
 
   const CHARS = [
     ...'abcdefghijklmnopqrstuvwxyz',
@@ -905,8 +1185,36 @@ function initGlyphLab() {
   const PAD_ORIGIN_X = 95;
 
   let activeChar = 'a';
-  let currentStrokes = []; // normalized [[x, y], ...]
+  let activeVariantIdx = 0;
+  let currentStrokes = []; // normalized [[x, y, pressure], ...]
   let drawingStroke = null;
+
+  function getActiveVariantsForChar(ch) {
+    if (customGlyphs[ch] && customGlyphs[ch].length > 0) return customGlyphs[ch];
+    const dyn = dynamicProfiles[state.handProfile]?.[ch];
+    if (dyn && dyn.length > 0) return dyn;
+    return BASE_GLYPHS[ch] || [];
+  }
+
+  function renderVariantPills() {
+    if (!variantPillsEl) return;
+    const list = getActiveVariantsForChar(activeChar);
+    const total = Math.max(1, list.length);
+    if (activeVariantIdx >= total) activeVariantIdx = total - 1;
+
+    variantPillsEl.innerHTML = '';
+    for (let i = 0; i < total; i++) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'variant-pill' + (i === activeVariantIdx ? ' active' : '');
+      b.textContent = `v${i + 1}`;
+      b.addEventListener('click', () => {
+        activeVariantIdx = i;
+        loadCharIntoPad(activeChar, i);
+      });
+      variantPillsEl.appendChild(b);
+    }
+  }
 
   function redrawPad() {
     const W = drawCanvas.width;
@@ -915,7 +1223,6 @@ function initGlyphLab() {
 
     // Subtle yellow-pad style guide lines
     dCtx.lineWidth = 1;
-    // Ascender line (-1.85)
     const ascY = PAD_BASE_Y - 1.85 * PAD_SCALE;
     dCtx.strokeStyle = 'rgba(78, 114, 224, 0.45)';
     dCtx.setLineDash([4, 4]);
@@ -924,7 +1231,6 @@ function initGlyphLab() {
     dCtx.lineTo(W, ascY);
     dCtx.stroke();
 
-    // x-height line (-1.0)
     const xhY = PAD_BASE_Y - 1.0 * PAD_SCALE;
     dCtx.strokeStyle = 'rgba(42, 152, 82, 0.55)';
     dCtx.beginPath();
@@ -932,7 +1238,6 @@ function initGlyphLab() {
     dCtx.lineTo(W, xhY);
     dCtx.stroke();
 
-    // Baseline (0.0)
     dCtx.setLineDash([]);
     dCtx.strokeStyle = 'rgba(205, 68, 68, 0.72)';
     dCtx.lineWidth = 1.4;
@@ -959,9 +1264,8 @@ function initGlyphLab() {
       }
     }
 
-    // Active strokes
+    // Active strokes with live stylus/captured pressure width preview
     dCtx.strokeStyle = '#1b1c20';
-    dCtx.lineWidth = 3.2;
     dCtx.lineCap = 'round';
     dCtx.lineJoin = 'round';
     const all = drawingStroke ? [...currentStrokes, drawingStroke] : currentStrokes;
@@ -979,24 +1283,33 @@ function initGlyphLab() {
         dCtx.fill();
         continue;
       }
-      dCtx.beginPath();
-      dCtx.moveTo(PAD_ORIGIN_X + stroke[0][0] * PAD_SCALE, PAD_BASE_Y + stroke[0][1] * PAD_SCALE);
       for (let i = 1; i < stroke.length; i++) {
-        dCtx.lineTo(PAD_ORIGIN_X + stroke[i][0] * PAD_SCALE, PAD_BASE_Y + stroke[i][1] * PAD_SCALE);
+        const p0 = stroke[i - 1];
+        const p1 = stroke[i];
+        const press = p1.length >= 3 ? p1[2] : 1.0;
+        dCtx.lineWidth = Math.max(1.5, Math.min(6.0, 3.1 * press));
+        dCtx.beginPath();
+        dCtx.moveTo(PAD_ORIGIN_X + p0[0] * PAD_SCALE, PAD_BASE_Y + p0[1] * PAD_SCALE);
+        dCtx.lineTo(PAD_ORIGIN_X + p1[0] * PAD_SCALE, PAD_BASE_Y + p1[1] * PAD_SCALE);
+        dCtx.stroke();
       }
-      dCtx.stroke();
     }
   }
 
-  function loadCharIntoPad(ch) {
+  function loadCharIntoPad(ch, vIdx = 0) {
     activeChar = ch;
+    activeVariantIdx = vIdx;
     activeLabel.textContent = ch;
-    const existing = customGlyphs[ch]?.[0] || BASE_GLYPHS[ch]?.[0];
-    currentStrokes = existing ? existing.strokes.map((s) => s.map(([x, y]) => [x, y])) : [];
+    const list = getActiveVariantsForChar(ch);
+    const existing = list[vIdx] || list[0];
+    currentStrokes = existing
+      ? existing.strokes.map((s) => s.map((pt) => (pt.length >= 3 ? [pt[0], pt[1], pt[2]] : [pt[0], pt[1], 1.0])))
+      : [];
     picker.querySelectorAll('.glyph-key').forEach((k) => {
       k.classList.toggle('active', k.dataset.char === ch);
       k.classList.toggle('customized', !!customGlyphs[k.dataset.char]);
     });
+    renderVariantPills();
     redrawPad();
   }
 
@@ -1009,7 +1322,7 @@ function initGlyphLab() {
       btn.dataset.char = ch;
       btn.textContent = ch;
       if (customGlyphs[ch]) btn.classList.add('customized');
-      btn.addEventListener('click', () => loadCharIntoPad(ch));
+      btn.addEventListener('click', () => loadCharIntoPad(ch, 0));
       picker.appendChild(btn);
     }
   }
@@ -1018,7 +1331,10 @@ function initGlyphLab() {
     const rect = drawCanvas.getBoundingClientRect();
     const x = ((evt.clientX - rect.left) / rect.width) * drawCanvas.width;
     const y = ((evt.clientY - rect.top) / rect.height) * drawCanvas.height;
-    return [(x - PAD_ORIGIN_X) / PAD_SCALE, (y - PAD_BASE_Y) / PAD_SCALE];
+    // Capture real stylus/pen pressure when available (mouse defaults to 0.5 -> normalized 1.0)
+    const rawP = evt.pointerType === 'pen' && evt.pressure > 0 ? evt.pressure * 1.9 : 1.0;
+    const pressure = Math.max(0.45, Math.min(1.65, rawP));
+    return [(x - PAD_ORIGIN_X) / PAD_SCALE, (y - PAD_BASE_Y) / PAD_SCALE, Number(pressure.toFixed(2))];
   }
 
   drawCanvas.addEventListener('pointerdown', (e) => {
@@ -1040,8 +1356,7 @@ function initGlyphLab() {
   const finishStroke = () => {
     if (!drawingStroke) return;
     if (drawingStroke.length === 1) {
-      // Tiny dot stroke
-      drawingStroke.push([drawingStroke[0][0] + 0.03, drawingStroke[0][1] + 0.03]);
+      drawingStroke.push([drawingStroke[0][0] + 0.03, drawingStroke[0][1] + 0.03, drawingStroke[0][2] || 1.0]);
     }
     currentStrokes.push(drawingStroke);
     drawingStroke = null;
@@ -1053,7 +1368,7 @@ function initGlyphLab() {
 
   document.getElementById('btnOpenGlyphLab').addEventListener('click', () => {
     buildPicker();
-    loadCharIntoPad(activeChar);
+    loadCharIntoPad(activeChar, 0);
     modal.classList.remove('hidden');
   });
 
@@ -1071,33 +1386,71 @@ function initGlyphLab() {
     redrawPad();
   });
 
-  document.getElementById('btnGlyphSave').addEventListener('click', () => {
+  document.getElementById('btnGlyphAddVariant')?.addEventListener('click', () => {
+    const existingList = customGlyphs[activeChar] || getActiveVariantsForChar(activeChar);
+    if (existingList.length >= 6) {
+      showToast('Max 6 variants per character');
+      return;
+    }
+    activeVariantIdx = existingList.length;
+    currentStrokes = [];
+    // Show provisional pill for the new variant
+    if (variantPillsEl) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'variant-pill active';
+      b.textContent = `v${activeVariantIdx + 1}`;
+      variantPillsEl.querySelectorAll('.variant-pill').forEach((p) => p.classList.remove('active'));
+      variantPillsEl.appendChild(b);
+    }
+    redrawPad();
+    showToast(`Draw Variant ${activeVariantIdx + 1} for "${activeChar}" and click Save`);
+  });
+
+  document.getElementById('btnGlyphSave').addEventListener('click', async () => {
     if (currentStrokes.length === 0) {
       showToast('Draw at least one stroke before saving');
       return;
     }
-    // Auto-normalize horizontal left offset & compute advance width
     let minX = Infinity;
     let maxX = -Infinity;
     for (const st of currentStrokes) {
-      for (const [x] of st) {
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
+      for (const pt of st) {
+        if (pt[0] < minX) minX = pt[0];
+        if (pt[0] > maxX) maxX = pt[0];
       }
     }
     const shiftX = minX - 0.08;
     const normalized = currentStrokes.map((st) =>
-      st.map(([x, y]) => [Number((x - shiftX).toFixed(3)), Number(y.toFixed(3))])
+      st.map((pt) => [
+        Number((pt[0] - shiftX).toFixed(3)),
+        Number(pt[1].toFixed(3)),
+        Number((pt[2] ?? 1.0).toFixed(2))
+      ])
     );
     const width = Math.max(0.28, Number((maxX - minX + 0.20).toFixed(3)));
+    const newGlyph = { w: width, strokes: normalized, origin: 'drawn', confidence: 1.0 };
 
-    customGlyphs[activeChar] = [{ w: width, strokes: normalized }];
+    // If editing an imported TablesDB profile, sync directly to TablesDB + dynamicProfiles!
+    if (dynamicProfiles[state.handProfile]) {
+      const list = dynamicProfiles[state.handProfile][activeChar]
+        ? [...dynamicProfiles[state.handProfile][activeChar]]
+        : [];
+      list[activeVariantIdx] = newGlyph;
+      dynamicProfiles[state.handProfile][activeChar] = list;
+      await HandProfileRepo.upsertGlyphVariant(state.handProfile, activeChar, activeVariantIdx, newGlyph);
+    } else {
+      const baseList = customGlyphs[activeChar] ? [...customGlyphs[activeChar]] : [];
+      baseList[activeVariantIdx] = newGlyph;
+      customGlyphs[activeChar] = baseList;
+      saveCustomGlyphs(customGlyphs);
+    }
+
     customGlyphVersion++;
-    saveCustomGlyphs(customGlyphs);
     updateCustomBadge();
-    loadCharIntoPad(activeChar);
+    loadCharIntoPad(activeChar, activeVariantIdx);
     renderNow();
-    showToast(`Saved custom letter "${activeChar}"`);
+    showToast(`Saved "${activeChar}" (Variant ${activeVariantIdx + 1})`);
   });
 
   document.getElementById('btnGlyphResetOne').addEventListener('click', () => {
@@ -1105,9 +1458,9 @@ function initGlyphLab() {
     customGlyphVersion++;
     saveCustomGlyphs(customGlyphs);
     updateCustomBadge();
-    loadCharIntoPad(activeChar);
+    loadCharIntoPad(activeChar, 0);
     renderNow();
-    showToast(`Reset "${activeChar}" to Daniel's default`);
+    showToast(`Reset "${activeChar}" to default`);
   });
 
   document.getElementById('btnGlyphResetAll').addEventListener('click', () => {
@@ -1115,7 +1468,7 @@ function initGlyphLab() {
     customGlyphVersion++;
     saveCustomGlyphs(customGlyphs);
     updateCustomBadge();
-    loadCharIntoPad(activeChar);
+    loadCharIntoPad(activeChar, 0);
     renderNow();
     showToast('Reset all letters to defaults');
   });
@@ -1125,6 +1478,44 @@ function initGlyphLab() {
 initRenderWorker();
 initControls();
 initGlyphLab();
+
+initImportWizard({
+  showToast,
+  onProfileImported: (profile, glyphMap) => {
+    importedProfileRecords = [profile, ...importedProfileRecords.filter((p) => p.$id !== profile.$id)];
+    applyImportedProfile(profile, glyphMap);
+  }
+});
+
+initDocsDrawer({
+  showToast,
+  getCurrentDocPayload: () => ({
+    content: state.text,
+    profileId: state.handProfile,
+    seed: state.seed,
+    settings: snapshotConfig()
+  }),
+  onLoadDocument: (doc) => {
+    state.text = doc.content || '';
+    els.textInput.value = state.text;
+    state.seed = doc.seed || 2026;
+    if (doc.settings && typeof doc.settings === 'object') {
+      Object.assign(state, doc.settings);
+      if (doc.settings.lighting) state.lighting = { ...state.lighting, ...doc.settings.lighting };
+    }
+    if (doc.profileId) state.handProfile = doc.profileId;
+    state.currentPage = 0;
+    updateStats();
+    syncLightingUI();
+    syncNaturalnessUI();
+    renderImportedProfilesBar();
+    renderNow();
+  }
+});
+
+// Initialize Appwrite TablesDB session + load saved imported profiles in background (non-blocking!)
+initAppwriteSession().then(() => refreshImportedProfiles());
+
 document.querySelectorAll('input[type="range"]').forEach((el) => {
   el.addEventListener('input', updateRangeFills);
 });

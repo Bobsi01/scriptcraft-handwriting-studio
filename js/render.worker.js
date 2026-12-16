@@ -33,7 +33,8 @@ function processPreviewQueue() {
       job.pageIndex,
       job.customGlyphs,
       job.scale || 1,
-      job.customGlyphVersion || 0
+      job.customGlyphVersion || 0,
+      job.dynamicProfiles || null
     );
 
     const bitmap = previewSurface.transferToImageBitmap();
@@ -75,7 +76,18 @@ self.onmessage = async (evt) => {
 
   if (msg.type === 'export') {
     try {
-      const { requestId, text, config, pages, customGlyphs, customGlyphVersion, scale, mimeType, quality } = msg;
+      const {
+        requestId,
+        text,
+        config,
+        pages,
+        customGlyphs,
+        customGlyphVersion,
+        dynamicProfiles,
+        scale,
+        mimeType,
+        quality
+      } = msg;
       const blobs = [];
       for (const pageIdx of pages) {
         exportRenderer.render(
@@ -85,7 +97,8 @@ self.onmessage = async (evt) => {
           pageIdx,
           customGlyphs,
           scale || 2,
-          customGlyphVersion || 0
+          customGlyphVersion || 0,
+          dynamicProfiles || null
         );
         const blob = await exportSurface.convertToBlob({
           type: mimeType || 'image/png',

@@ -1,40 +1,58 @@
 /**
- * High-Performance Procedural Handwriting Rendering & Pagination Engine (v2)
+ * High-Performance Procedural Handwriting Rendering & Pagination Engine (v3)
  *
- * Optimizations:
- * - Zero-allocation Float32Array scratch buffers for Catmull-Rom spline sampling
- * - 3-Tier Dirty-Key Layer Cache:
- *     1. Base Paper Layer (rebuilds only when paper/format/grain changes)
- *     2. Handwriting Ink Layer (rebuilds only when text/ink/spacing/naturalness changes)
- *     3. Desk Backdrop Layer (rebuilds only when desk style/size changes)
- * - WebGL2 Single-Pass GPU Shader for paper×ink multiply + lighting + camera grain
- *   (lighting slider drags reuse cached GPU textures -> < 0.5ms GPU pass!)
- * - 100% OffscreenCanvas & Web Worker compatible with automatic 2D fallback.
+ * v3 Realism Upgrades:
+ * - Kinematic Variable-Width Ink Ribbons (Two-Thirds Power Law velocity-curvature
+ *   pressure modulation, downstroke flexion bias, entry dwell & ballistic lift-off taper)
+ * - Captured Pressure Passthrough ([x, y, pressure] from stylus or CV Distance Transform)
+ * - Anchor-Aware Cursive Co-articulation (real stroke-endpoint Hermite bridges)
+ * - Bigram Co-articulation (shared tt/th crossbars, double-letter divergence, final tail stretch)
+ * - Fast Pen-Drag Hairlines (ghost ballpoint lift trails) & optional natural strike-throughs
+ * - Correlated 1D Value-Noise Paragraph Drift & Right-Margin Squeeze
+ * - Optional Back-Page Bleed-Through Ghosting & Paper Physical Optics (WebGL2 emboss + sheen)
+ * - Dynamic Imported Profile Pack Support (TablesDB + AI/CV Handwriting Studio)
  */
 
 import { getGlyphVariants } from './glyphs.js';
 import { createSurface, drawDeskBackdrop, drawPaperSheet, PAGE_FORMATS, PAPER_PRESETS } from './paper.js';
 import { applyPaperLighting } from './lighting.js';
 import { WebGLPaperCompositor } from './gl-lighting.js';
+import {
+  ALPHA_BUF,
+  computeStrokeKinematics,
+  emitKinematicRibbon,
+  valueNoise1D,
+  WIDTH_BUF
+} from './kinematics.js';
 
 export const INK_PRESETS = {
   'black-ballpoint': {
     id: 'black-ballpoint',
     name: 'Black Ballpoint (0.5mm)',
-    color: [18, 19, 24],
+    color: [18, 19, 25],
     baseWidth: 1.65,
     alpha: 0.95,
-    dryness: 0.14,
-    pooling: 0.34
+    dryness: 0.15,
+    pooling: 0.34,
+    flex: 0.26,
+    wicking: 0.02,
+    skipRate: 0.16,
+    sheen: 1.0,
+    emboss: 1.05
   },
   'black-gel': {
     id: 'black-gel',
     name: 'Black Gel Pen (0.5mm)',
-    color: [16, 17, 20],
+    color: [15, 16, 19],
     baseWidth: 1.85,
     alpha: 0.96,
     dryness: 0.04,
-    pooling: 0.34
+    pooling: 0.36,
+    flex: 0.22,
+    wicking: 0.22,
+    skipRate: 0.03,
+    sheen: 0.72,
+    emboss: 0.78
   },
   'blue-ballpoint': {
     id: 'blue-ballpoint',
@@ -42,8 +60,13 @@ export const INK_PRESETS = {
     color: [24, 54, 128],
     baseWidth: 1.62,
     alpha: 0.92,
-    dryness: 0.16,
-    pooling: 0.28
+    dryness: 0.17,
+    pooling: 0.28,
+    flex: 0.26,
+    wicking: 0.02,
+    skipRate: 0.18,
+    sheen: 1.15,
+    emboss: 1.05
   },
   'navy-gel': {
     id: 'navy-gel',
@@ -52,7 +75,43 @@ export const INK_PRESETS = {
     baseWidth: 1.8,
     alpha: 0.95,
     dryness: 0.05,
-    pooling: 0.32
+    pooling: 0.34,
+    flex: 0.24,
+    wicking: 0.20,
+    skipRate: 0.04,
+    sheen: 0.76,
+    emboss: 0.80
+  },
+  'fountain-blue-black': {
+    id: 'fountain-blue-black',
+    name: 'Fountain Pen (Blue-Black)',
+    color: [22, 34, 68],
+    baseWidth: 1.76,
+    alpha: 0.88,
+    dryness: 0.03,
+    pooling: 0.50,
+    flex: 0.72,
+    nibAngle: -38,
+    nibContrast: 0.56,
+    shading: 0.48,
+    wicking: 0.38,
+    skipRate: 0.02,
+    sheen: 0.58,
+    emboss: 0.32
+  },
+  'fineliner-04': {
+    id: 'fineliner-04',
+    name: 'Fineliner Felt (0.4mm)',
+    color: [20, 21, 24],
+    baseWidth: 1.52,
+    alpha: 0.96,
+    dryness: 0.03,
+    pooling: 0.20,
+    flex: 0.08,
+    wicking: 0.26,
+    skipRate: 0.01,
+    sheen: 0.12,
+    emboss: 0.22
   },
   'pencil': {
     id: 'pencil',
@@ -60,8 +119,13 @@ export const INK_PRESETS = {
     color: [64, 66, 68],
     baseWidth: 1.75,
     alpha: 0.72,
-    dryness: 0.42,
-    pooling: 0.10
+    dryness: 0.44,
+    pooling: 0.08,
+    flex: 0.32,
+    wicking: 0.0,
+    skipRate: 0.0,
+    sheen: 0.65,
+    emboss: 0.92
   }
 };
 
@@ -69,22 +133,86 @@ export const STYLE_PRESETS = {
   'daniel-natural': {
     id: 'daniel-natural',
     name: "Daniel's Stroke",
+    handProfile: 'daniel',
+    cursiveJoin: 0,
+    fontSize: 17.5,
+    penThickness: 1.0,
+    inkDarkness: 1.0,
+    inkType: 'black-ballpoint',
     slantDeg: 1.5,
     messiness: 0.24,
-    irregularity: 0.48,
-    floatingWords: 0.26,
+    irregularity: 0.56,
+    floatingWords: 0.62,
     spacingChaos: 0.08,
-    baselineJitter: 0.38,
+    baselineJitter: 0.32,
     lineStartWobble: 0.68,
-    sizeVariance: 0.32,
+    sizeVariance: 0.42,
     penMistakes: 0.34,
+    wordTiltJitter: 0.36,
+    pressureVariance: 0.42,
+    inkSmudge: 0.24,
+    bleedThrough: 0.12,
     naturalQuirks: true,
     letterSpacing: 0.94,
     wordSpacing: 1.24
   },
+  'wayne-hand': {
+    id: 'wayne-hand',
+    name: "Wayne's Hand",
+    handProfile: 'wayne',
+    cursiveJoin: 0,
+    fontSize: 16.0,
+    penThickness: 0.90,
+    inkDarkness: 0.96,
+    inkType: 'black-ballpoint',
+    slantDeg: -1.0,
+    messiness: 0.28,
+    irregularity: 0.46,
+    floatingWords: 0.34,
+    spacingChaos: 0.22,
+    baselineJitter: 0.30,
+    lineStartWobble: 0.56,
+    sizeVariance: 0.36,
+    penMistakes: 0.24,
+    wordTiltJitter: 0.32,
+    pressureVariance: 0.38,
+    inkSmudge: 0.16,
+    bleedThrough: 0.10,
+    naturalQuirks: true,
+    letterSpacing: 0.96,
+    wordSpacing: 1.72
+  },
+  'cj-hand': {
+    id: 'cj-hand',
+    name: "CJ's Hand",
+    handProfile: 'cj',
+    cursiveJoin: 0.68,
+    fontSize: 16.5,
+    penThickness: 1.04,
+    inkDarkness: 1.05,
+    inkType: 'black-gel',
+    slantDeg: 9.0,
+    messiness: 0.36,
+    irregularity: 0.50,
+    floatingWords: 0.22,
+    spacingChaos: 0.16,
+    baselineJitter: 0.30,
+    lineStartWobble: 0.46,
+    sizeVariance: 0.36,
+    penMistakes: 0.34,
+    wordTiltJitter: 0.28,
+    pressureVariance: 0.44,
+    inkSmudge: 0.26,
+    bleedThrough: 0.14,
+    naturalQuirks: true,
+    letterSpacing: 0.87,
+    wordSpacing: 1.50
+  },
   'highly-irregular': {
     id: 'highly-irregular',
     name: 'Highly Irregular / Raw',
+    handProfile: 'daniel',
+    cursiveJoin: 0.15,
     slantDeg: 3.5,
     messiness: 0.85,
     irregularity: 0.90,
@@ -94,6 +222,7 @@ export const STYLE_PRESETS = {
     lineStartWobble: 0.90,
     sizeVariance: 0.84,
     penMistakes: 0.55,
+    bleedThrough: 0.15,
     naturalQuirks: true,
     letterSpacing: 0.90,
     wordSpacing: 1.32
@@ -101,6 +230,8 @@ export const STYLE_PRESETS = {
   'rushed-notes': {
     id: 'rushed-notes',
     name: 'Fast / Rushed Notes',
+    handProfile: 'daniel',
+    cursiveJoin: 0.28,
     slantDeg: 7.5,
     messiness: 0.78,
     irregularity: 0.76,
@@ -110,6 +241,7 @@ export const STYLE_PRESETS = {
     lineStartWobble: 0.78,
     sizeVariance: 0.68,
     penMistakes: 0.42,
+    bleedThrough: 0.14,
     naturalQuirks: true,
     letterSpacing: 0.84,
     wordSpacing: 1.28
@@ -117,6 +249,8 @@ export const STYLE_PRESETS = {
   'neat-careful': {
     id: 'neat-careful',
     name: 'Neat & Careful',
+    handProfile: 'daniel',
+    cursiveJoin: 0,
     slantDeg: 1.0,
     messiness: 0.18,
     irregularity: 0.20,
@@ -126,6 +260,7 @@ export const STYLE_PRESETS = {
     lineStartWobble: 0.22,
     sizeVariance: 0.18,
     penMistakes: 0.05,
+    bleedThrough: 0.06,
     naturalQuirks: false,
     letterSpacing: 1.02,
     wordSpacing: 1.12
@@ -136,7 +271,9 @@ const HORIZONTAL_PROPORTION = 1.22;
 
 // Pre-allocated scratch typed arrays (zero per-stroke heap allocations!)
 const PERTURB_BUF = new Float32Array(256); // up to 128 control points
+const PERTURB_P_BUF = new Float32Array(128); // optional per-control-point pressure
 const SAMPLE_BUF = new Float32Array(1024); // up to 512 sampled points
+const SAMPLE_P_BUF = new Float32Array(512); // interpolated per-sample pressure
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -154,14 +291,14 @@ function gaussianRand(rand) {
 }
 
 /**
- * Zero-allocation Catmull-Rom spline sampler writing into SAMPLE_BUF.
- * Returns number of output points written.
+ * Zero-allocation Catmull-Rom spline sampler writing into SAMPLE_BUF (+ optional pressure).
  */
-function sampleCatmullRomIntoBuf(inBuf, ptCount) {
+function sampleCatmullRomIntoBuf(inBuf, ptCount, inPressure = null, hasPressure = false) {
   if (ptCount <= 1) {
     if (ptCount === 1) {
       SAMPLE_BUF[0] = inBuf[0];
       SAMPLE_BUF[1] = inBuf[1];
+      if (hasPressure) SAMPLE_P_BUF[0] = inPressure[0];
     }
     return ptCount;
   }
@@ -171,29 +308,30 @@ function sampleCatmullRomIntoBuf(inBuf, ptCount) {
     const x0 = inBuf[0], y0 = inBuf[1];
     const x1 = inBuf[2], y1 = inBuf[3];
     const segDist = Math.hypot(x1 - x0, y1 - y0);
-    const n = Math.max(2, Math.min(6, Math.round(segDist * 0.285)));
+    const n = Math.max(3, Math.min(8, Math.round(segDist * 0.34)));
     for (let i = 0; i <= n; i++) {
       const t = i / n;
       SAMPLE_BUF[outCount * 2] = x0 + (x1 - x0) * t;
       SAMPLE_BUF[outCount * 2 + 1] = y0 + (y1 - y0) * t;
+      if (hasPressure) SAMPLE_P_BUF[outCount] = inPressure[0] + (inPressure[1] - inPressure[0]) * t;
       outCount++;
     }
     return outCount;
   }
 
   for (let i = 0; i < ptCount - 1; i++) {
-    const i0 = (i > 0 ? i - 1 : 0) * 2;
-    const i1 = i * 2;
-    const i2 = (i + 1) * 2;
-    const i3 = (i + 2 < ptCount ? i + 2 : ptCount - 1) * 2;
+    const idx0 = i > 0 ? i - 1 : 0;
+    const idx1 = i;
+    const idx2 = i + 1;
+    const idx3 = i + 2 < ptCount ? i + 2 : ptCount - 1;
 
-    const p0x = inBuf[i0], p0y = inBuf[i0 + 1];
-    const p1x = inBuf[i1], p1y = inBuf[i1 + 1];
-    const p2x = inBuf[i2], p2y = inBuf[i2 + 1];
-    const p3x = inBuf[i3], p3y = inBuf[i3 + 1];
+    const p0x = inBuf[idx0 * 2], p0y = inBuf[idx0 * 2 + 1];
+    const p1x = inBuf[idx1 * 2], p1y = inBuf[idx1 * 2 + 1];
+    const p2x = inBuf[idx2 * 2], p2y = inBuf[idx2 * 2 + 1];
+    const p3x = inBuf[idx3 * 2], p3y = inBuf[idx3 * 2 + 1];
 
     const segDist = Math.hypot(p2x - p1x, p2y - p1y);
-    const steps = Math.max(2, Math.min(6, Math.round(segDist * 0.333)));
+    const steps = Math.max(2, Math.min(7, Math.round(segDist * 0.38)));
 
     const ax = 2 * p1x;
     const bx = -p0x + p2x;
@@ -205,6 +343,9 @@ function sampleCatmullRomIntoBuf(inBuf, ptCount) {
     const cy = 2 * p0y - 5 * p1y + 4 * p2y - p3y;
     const dy = -p0y + 3 * p1y - 3 * p2y + p3y;
 
+    const pr1 = hasPressure ? inPressure[idx1] : 1.0;
+    const pr2 = hasPressure ? inPressure[idx2] : 1.0;
+
     for (let s = 0; s < steps; s++) {
       if (outCount >= 510) break;
       const t = s / steps;
@@ -212,6 +353,7 @@ function sampleCatmullRomIntoBuf(inBuf, ptCount) {
       const t3 = t2 * t;
       SAMPLE_BUF[outCount * 2] = 0.5 * (ax + bx * t + cx * t2 + dx * t3);
       SAMPLE_BUF[outCount * 2 + 1] = 0.5 * (ay + by * t + cy * t2 + dy * t3);
+      if (hasPressure) SAMPLE_P_BUF[outCount] = pr1 + (pr2 - pr1) * t;
       outCount++;
     }
   }
@@ -219,18 +361,19 @@ function sampleCatmullRomIntoBuf(inBuf, ptCount) {
   if (outCount < 512) {
     SAMPLE_BUF[outCount * 2] = inBuf[(ptCount - 1) * 2];
     SAMPLE_BUF[outCount * 2 + 1] = inBuf[(ptCount - 1) * 2 + 1];
+    if (hasPressure) SAMPLE_P_BUF[outCount] = inPressure[ptCount - 1];
     outCount++;
   }
   return outCount;
 }
 
-function measureWordWidth(word, scale, letterSpacing, customGlyphs) {
+function measureWordWidth(word, scale, letterSpacing, customGlyphs, handProfile = 'daniel', dynamicProfiles = null) {
   let w = 0;
   const scaleX = scale * HORIZONTAL_PROPORTION;
   const factor = 0.90 + (letterSpacing - 1) * 0.55;
   const gap = scaleX * 0.055 * letterSpacing;
   for (let i = 0; i < word.length; i++) {
-    const variants = getGlyphVariants(word[i], customGlyphs);
+    const variants = getGlyphVariants(word[i], customGlyphs, handProfile, dynamicProfiles);
     const gw = variants ? variants[0].w : 0.55;
     w += gw * scaleX * factor;
     if (i < word.length - 1) w += gap;
@@ -238,7 +381,7 @@ function measureWordWidth(word, scale, letterSpacing, customGlyphs) {
   return w;
 }
 
-export function layoutPages(text, config, customGlyphs = {}) {
+export function layoutPages(text, config, customGlyphs = {}, dynamicProfiles = null) {
   const format = PAGE_FORMATS[config.pageFormat] || PAGE_FORMATS['half-crosswise'];
   const preset = PAPER_PRESETS[config.paperType] || PAPER_PRESETS['yellow-pad'];
   const paperW = format.width;
@@ -304,9 +447,29 @@ export function layoutPages(text, config, customGlyphs = {}) {
         continue;
       }
 
-      const wordW = measureWordWidth(tok, scale, config.letterSpacing, customGlyphs);
+      const wordW = measureWordWidth(
+        tok,
+        scale,
+        config.letterSpacing,
+        customGlyphs,
+        config.handProfile || 'daniel',
+        dynamicProfiles
+      );
 
-      if (currentLineTokens.length > 0 && currentWidth + wordW > lineBudget) {
+      // Right-margin squeeze: like real humans, squeeze a word slightly (up to 11%) if it almost fits!
+      const overshoot = currentWidth + wordW - lineBudget;
+      const canSqueeze =
+        currentLineTokens.length > 0 &&
+        overshoot > 0 &&
+        overshoot < wordW * 0.14 &&
+        wordW < maxLineWidth * 0.34 &&
+        rand() < 0.62;
+
+      if (canSqueeze) {
+        const squeezeFactor = Math.max(0.86, (lineBudget - currentWidth) / wordW);
+        currentLineTokens.push({ type: 'word', text: tok, width: wordW * squeezeFactor, squeeze: squeezeFactor });
+        currentWidth += wordW * squeezeFactor;
+      } else if (currentLineTokens.length > 0 && currentWidth + wordW > lineBudget) {
         while (
           currentLineTokens.length > 0 &&
           currentLineTokens[currentLineTokens.length - 1].type === 'space'
@@ -317,12 +480,12 @@ export function layoutPages(text, config, customGlyphs = {}) {
           tokens: currentLineTokens,
           indentPx: isFirstLineOfPara ? indentPx : 0
         });
-        currentLineTokens = [{ type: 'word', text: tok, width: wordW }];
+        currentLineTokens = [{ type: 'word', text: tok, width: wordW, squeeze: 1.0 }];
         currentWidth = wordW;
         isFirstLineOfPara = false;
         lineBudget = maxLineWidth * (0.94 + rand() * 0.07);
       } else {
-        currentLineTokens.push({ type: 'word', text: tok, width: wordW });
+        currentLineTokens.push({ type: 'word', text: tok, width: wordW, squeeze: 1.0 });
         currentWidth += wordW;
       }
     }
@@ -352,33 +515,60 @@ export function layoutPages(text, config, customGlyphs = {}) {
   };
 }
 
-function collectNaturalStroke(batch, rawPts, originX, originY, transform, ink, rand, messiness, irregularity, isRetrace) {
+/**
+ * Transforms, perturbs, samples, and emits a single stroke using Kinematic Variable-Width Ribbons.
+ * Returns { startX, startY, endX, endY, endTx, endTy } for anchor-aware cursive co-articulation!
+ */
+function collectNaturalStroke(
+  batch,
+  rawPts,
+  originX,
+  originY,
+  transform,
+  ink,
+  rand,
+  messiness,
+  irregularity,
+  pressureVar,
+  isRetrace,
+  tailStretch = 0,
+  strokePass = 0
+) {
   const rawCount = rawPts ? rawPts.length : 0;
-  if (rawCount === 0 || rawCount > 120) return;
+  if (rawCount === 0 || rawCount > 120) return null;
 
   const { scaleX, scaleY, slantRad, strokeScale } = transform;
 
-  const strokeShiftX = gaussianRand(rand) * (0.016 + irregularity * 0.075);
-  const strokeShiftY = gaussianRand(rand) * (0.014 + irregularity * 0.068);
-  const strokeStretchX = 1 + gaussianRand(rand) * (0.03 + irregularity * 0.16);
-  const strokeStretchY = 1 + gaussianRand(rand) * (0.03 + irregularity * 0.15);
-  const strokeTilt = gaussianRand(rand) * (0.02 + messiness * 0.095);
+  const strokeShiftX = gaussianRand(rand) * (0.014 + irregularity * 0.068);
+  const strokeShiftY = gaussianRand(rand) * (0.012 + irregularity * 0.060);
+  const strokeStretchX = 1 + gaussianRand(rand) * (0.028 + irregularity * 0.14);
+  const strokeStretchY = 1 + gaussianRand(rand) * (0.028 + irregularity * 0.13);
+  const strokeTilt = gaussianRand(rand) * (0.018 + messiness * 0.088);
   const tanSlant = Math.tan(slantRad + strokeTilt);
 
-  const startOvershootX = gaussianRand(rand) * (0.01 + messiness * 0.048);
-  const startOvershootY = gaussianRand(rand) * (0.01 + messiness * 0.042);
-  const endOvershootX = gaussianRand(rand) * (0.012 + messiness * 0.055);
-  const endOvershootY = gaussianRand(rand) * (0.01 + messiness * 0.045);
+  const startOvershootX = gaussianRand(rand) * (0.01 + messiness * 0.044);
+  const startOvershootY = gaussianRand(rand) * (0.01 + messiness * 0.038);
+  const endOvershootX = gaussianRand(rand) * (0.012 + messiness * 0.050) + tailStretch;
+  const endOvershootY = gaussianRand(rand) * (0.01 + messiness * 0.040);
 
-  const bowX = gaussianRand(rand) * (0.012 + messiness * 0.055);
-  const bowY = gaussianRand(rand) * (0.010 + messiness * 0.045);
+  const bowX = gaussianRand(rand) * (0.012 + messiness * 0.050);
+  const bowY = gaussianRand(rand) * (0.010 + messiness * 0.042);
 
   let ptCount = rawCount;
   const invCount = rawCount > 1 ? 1 / (rawCount - 1) : 0;
+  let hasCapturedPressure = false;
 
   for (let idx = 0; idx < rawCount; idx++) {
-    const px = rawPts[idx][0];
-    const py = rawPts[idx][1];
+    const pt = rawPts[idx];
+    const px = pt[0];
+    const py = pt[1];
+    if (pt.length >= 3 && typeof pt[2] === 'number') {
+      hasCapturedPressure = true;
+      PERTURB_P_BUF[idx] = pt[2];
+    } else {
+      PERTURB_P_BUF[idx] = 1.0;
+    }
+
     const u = idx * invCount;
     const midWeight = Math.sin(u * Math.PI);
     const startW = u < 0.4 ? 1 - u * 2.5 : 0;
@@ -402,6 +592,15 @@ function collectNaturalStroke(batch, rawPts, originX, originY, transform, ink, r
     PERTURB_BUF[idx * 2 + 1] = originY + sy * scaleY;
   }
 
+  if (ptCount === 1) {
+    const cx = PERTURB_BUF[0], cy = PERTURB_BUF[1];
+    const rx = ink.baseWidth * strokeScale * 0.66;
+    const ry = ink.baseWidth * strokeScale * 0.56;
+    batch.dots.moveTo(cx + rx, cy);
+    batch.dots.ellipse(cx, cy, rx, ry, rand() * Math.PI, 0, Math.PI * 2);
+    return { startX: cx, startY: cy, endX: cx, endY: cy, endTx: 1, endTy: 0 };
+  }
+
   if (ptCount === 2) {
     const x0 = PERTURB_BUF[0], y0 = PERTURB_BUF[1];
     const x1 = PERTURB_BUF[2], y1 = PERTURB_BUF[3];
@@ -413,66 +612,64 @@ function collectNaturalStroke(batch, rawPts, originX, originY, transform, ink, r
       const ry = ink.baseWidth * strokeScale * 0.56;
       batch.dots.moveTo(cx + rx, cy);
       batch.dots.ellipse(cx, cy, rx, ry, rand() * Math.PI, 0, Math.PI * 2);
-      return;
+      return { startX: cx, startY: cy, endX: cx, endY: cy, endTx: 1, endTy: 0 };
     }
     if (d > scaleY * 0.45) {
       PERTURB_BUF[4] = x1;
       PERTURB_BUF[5] = y1;
       PERTURB_BUF[2] = (x0 + x1) * 0.5 + bowX * scaleX * 0.85;
       PERTURB_BUF[3] = (y0 + y1) * 0.5 + bowY * scaleY * 0.65;
+      if (hasCapturedPressure) {
+        PERTURB_P_BUF[2] = PERTURB_P_BUF[1];
+        PERTURB_P_BUF[1] = (PERTURB_P_BUF[0] + PERTURB_P_BUF[2]) * 0.5;
+      }
       ptCount = 3;
     }
   }
 
-  const outCount = sampleCatmullRomIntoBuf(PERTURB_BUF, ptCount);
-  if (outCount < 2) return;
+  const outCount = sampleCatmullRomIntoBuf(PERTURB_BUF, ptCount, PERTURB_P_BUF, hasCapturedPressure);
+  if (outCount < 2) return null;
+
+  const endIdx = (outCount - 1) * 2;
+  const prevEndIdx = (outCount - 2) * 2;
+  const endTx = SAMPLE_BUF[endIdx] - SAMPLE_BUF[prevEndIdx];
+  const endTy = SAMPLE_BUF[endIdx + 1] - SAMPLE_BUF[prevEndIdx + 1];
+  const endpoints = {
+    startX: SAMPLE_BUF[0],
+    startY: SAMPLE_BUF[1],
+    endX: SAMPLE_BUF[endIdx],
+    endY: SAMPLE_BUF[endIdx + 1],
+    endTx,
+    endTy
+  };
 
   if (isRetrace) {
     batch.retrace.moveTo(SAMPLE_BUF[0], SAMPLE_BUF[1]);
     for (let i = 1; i < outCount; i++) {
       batch.retrace.lineTo(SAMPLE_BUF[i * 2], SAMPLE_BUF[i * 2 + 1]);
     }
-    return;
+    return endpoints;
   }
 
-  if (ink.pooling > 0.05) {
-    const pr = ink.baseWidth * strokeScale * 0.44;
-    const sx = SAMPLE_BUF[0];
-    const sy = SAMPLE_BUF[1];
-    batch.pools.moveTo(sx + pr, sy);
-    batch.pools.arc(sx, sy, pr, 0, Math.PI * 2);
-  }
+  // Kinematic variable-width ribbon synthesis (alternating pass A/B creates real ink-crossing darkening)
+  computeStrokeKinematics(
+    SAMPLE_BUF,
+    outCount,
+    WIDTH_BUF,
+    ALPHA_BUF,
+    ink,
+    pressureVar,
+    strokeScale,
+    rand,
+    hasCapturedPressure ? SAMPLE_P_BUF : null
+  );
+  emitKinematicRibbon(batch, SAMPLE_BUF, outCount, WIDTH_BUF, ALPHA_BUF, ink, rand, pressureVar, strokePass);
 
-  const rPick = rand();
-  const baseBucket =
-    rPick < 0.22 ? batch.light : rPick < 0.78 ? batch.medium : batch.firm;
-  const isPencil = ink.id === 'pencil';
-
-  baseBucket.moveTo(SAMPLE_BUF[0], SAMPLE_BUF[1]);
-  for (let i = 1; i < outCount; i++) {
-    const p0x = SAMPLE_BUF[(i - 1) * 2];
-    const p0y = SAMPLE_BUF[(i - 1) * 2 + 1];
-    const p1x = SAMPLE_BUF[i * 2];
-    const p1y = SAMPLE_BUF[i * 2 + 1];
-    baseBucket.lineTo(p1x, p1y);
-
-    if (p1y - p0y > 2.2 && rand() < 0.35) {
-      batch.pressureAccent.moveTo(p0x, p0y);
-      batch.pressureAccent.lineTo(p1x, p1y);
-    }
-
-    if (isPencil && rand() < 0.5) {
-      const ox = (rand() - 0.5) * 0.85;
-      const oy = (rand() - 0.5) * 0.85;
-      batch.dry.moveTo(p0x + ox, p0y + oy);
-      batch.dry.lineTo(p1x + ox, p1y + oy);
-    }
-  }
+  return endpoints;
 }
 
 /**
  * Stateful Renderer instance with 3-tier offscreen caches + WebGL2 GPU compositor.
- * Instantiate one for live preview (in Worker or main thread) and optionally one for HD exports.
  */
 export class HandwritingRenderer {
   constructor() {
@@ -498,7 +695,16 @@ export class HandwritingRenderer {
     return createSurface(w, h);
   }
 
-  render(targetCanvas, text, config, pageIndex = 0, customGlyphs = {}, exportScale = 1, customGlyphVersion = 0) {
+  render(
+    targetCanvas,
+    text,
+    config,
+    pageIndex = 0,
+    customGlyphs = {},
+    exportScale = 1,
+    customGlyphVersion = 0,
+    dynamicProfiles = null
+  ) {
     const tStart = performance.now();
 
     const format = PAGE_FORMATS[config.pageFormat] || PAGE_FORMATS['half-crosswise'];
@@ -508,7 +714,6 @@ export class HandwritingRenderer {
     const pwPx = Math.round(paperW * dpr);
     const phPx = Math.round(paperH * dpr);
 
-    // Compute Ink+Layout cache key BEFORE doing heavy work (lighting drags hit this 100%!)
     const inkKey = [
       paperW, paperH, dpr,
       config.paperType, config.lineSpacing, config.topMarginRatio, config.showMarginLine,
@@ -517,7 +722,9 @@ export class HandwritingRenderer {
       config.letterSpacing, config.wordSpacing,
       config.slantDeg, config.messiness, config.irregularity, config.floatingWords,
       config.spacingChaos, config.baselineJitter, config.lineStartWobble,
-      config.sizeVariance, config.penMistakes, config.naturalQuirks,
+      config.sizeVariance, config.penMistakes, config.wordTiltJitter, config.pressureVariance,
+      config.inkSmudge, config.bleedThrough || 0, config.naturalQuirks,
+      config.handProfile || 'daniel', config.cursiveJoin || 0,
       config.seed, pageIndex, customGlyphVersion, text
     ].join('|');
 
@@ -527,11 +734,13 @@ export class HandwritingRenderer {
     let clampedPage = this.lastLayoutMeta ? this.lastLayoutMeta.currentPage : pageIndex;
     let layout = null;
     if (inkDirty) {
-      layout = layoutPages(text, config, customGlyphs);
+      layout = layoutPages(text, config, customGlyphs, dynamicProfiles);
       clampedPage = Math.max(0, Math.min(pageIndex, layout.pages.length - 1));
     }
 
-    const paperKey = `${pwPx}x${phPx}|${config.paperType}|${config.lineSpacing}|${config.topMarginRatio}|${config.showMarginLine}|${config.paperTextureStrength}|${(config.seed || 42) + clampedPage * 313}`;
+    const paperCrease = config.lighting?.paperCrease ?? 0;
+    const topTearEdge = !!config.topTearEdge;
+    const paperKey = `${pwPx}x${phPx}|${config.paperType}|${config.lineSpacing}|${config.topMarginRatio}|${config.showMarginLine}|${config.paperTextureStrength}|${paperCrease}|${topTearEdge}|${(config.seed || 42) + clampedPage * 313}`;
     const paperDirty = this.paperKey !== paperKey || !this.paperCanvas;
 
     if (paperDirty) {
@@ -544,37 +753,50 @@ export class HandwritingRenderer {
         topMarginRatio: config.topMarginRatio,
         showMarginLine: config.showMarginLine,
         paperTextureStrength: config.paperTextureStrength,
+        paperCrease,
+        topTearEdge,
         seed: (config.seed || 42) + clampedPage * 313
       });
       this.paperKey = paperKey;
       this.paperVersion++;
     }
 
-    // 2. TIER 2 CACHE: Handwriting Ink Layer (skipped completely during lighting/desk drags!)
+    const ink = INK_PRESETS[config.inkType] || INK_PRESETS['black-ballpoint'];
+
+    // 2. TIER 2 CACHE: Handwriting Ink Layer
     if (inkDirty) {
       const { pages, firstLineY, lineSpacing, baseLeftMargin, maxLinesPerPage } = layout;
       const lines = pages[clampedPage] || [];
 
-      const ink = INK_PRESETS[config.inkType] || INK_PRESETS['black-ballpoint'];
       const effectiveInk = {
         ...ink,
         baseWidth: ink.baseWidth * (config.penThickness ?? 1.0),
         alpha: Math.min(0.99, ink.alpha * (config.inkDarkness ?? 1.0))
       };
 
-      const rand = mulberry32((config.seed || 42) + clampedPage * 7919 + 17);
+      const baseSeed = (config.seed || 42) + clampedPage * 7919 + 17;
+      const rand = mulberry32(baseSeed);
       const scale = config.fontSize;
       const strokeScale = Math.max(0.68, scale / 15.5);
       const baseSlantRad = ((config.slantDeg ?? 1.5) * Math.PI) / 180;
       const lastVariantUsed = Object.create(null);
 
       const batch = {
-        light: new Path2D(),
-        medium: new Path2D(),
-        firm: new Path2D(),
+        ribbonLight: new Path2D(),
+        ribbonMed: new Path2D(),
+        ribbonMedB: new Path2D(),
+        ribbonFirm: new Path2D(),
+        ribbonFirmB: new Path2D(),
+        wickHalo: new Path2D(),
+        drySkip: new Path2D(),
+        cursiveJoins: new Path2D(),
+        dragTrail: new Path2D(),
         dry: new Path2D(),
         pressureAccent: new Path2D(),
         retrace: new Path2D(),
+        smudgeHalo: new Path2D(),
+        smudgeStreak: new Path2D(),
+        shading: new Path2D(),
         dots: new Path2D(),
         pools: new Path2D()
       };
@@ -587,25 +809,43 @@ export class HandwritingRenderer {
       const penMistakes = config.penMistakes ?? 0.34;
       const sizeVar = config.sizeVariance ?? 0.32;
       const baseJit = config.baselineJitter ?? 0.38;
+      const wordTilt = config.wordTiltJitter ?? 0.36;
+      const pressureVar = config.pressureVariance ?? 0.42;
+      const inkSmudge = config.inkSmudge ?? 0.24;
+      const bleedThrough = config.bleedThrough ?? 0.10;
+      const handProfile = config.handProfile || 'daniel';
+      const cursiveJoin = config.cursiveJoin ?? 0;
+
+      // Correlated paragraph-level fatigue & margin creep
+      let cumulativeMarginCreep = 0;
 
       for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
         const lineObj = lines[lineIdx];
 
-        let lineStartJitter = gaussianRand(rand) * 18 * wobble;
-        if (wobble > 0.35 && rand() < wobble * 0.28) {
-          lineStartJitter += (rand() > 0.35 ? 1 : -0.6) * (10 + rand() * 16 * wobble);
+        // Smooth biomechanical margin creep across consecutive lines
+        const macroLineNoise = valueNoise1D(lineIdx * 0.45, baseSeed + 101);
+        cumulativeMarginCreep = cumulativeMarginCreep * 0.72 + macroLineNoise * (5.5 * wobble);
+
+        let lineStartJitter = gaussianRand(rand) * 14 * wobble + cumulativeMarginCreep;
+        if (wobble > 0.35 && rand() < wobble * 0.24) {
+          lineStartJitter += (rand() > 0.35 ? 1 : -0.6) * (8 + rand() * 14 * wobble);
         }
         let cursorX = Math.max(12, baseLeftMargin + lineObj.indentPx + lineStartJitter);
 
-        const lineFloatBias = -rand() * 3.8 * floating + gaussianRand(rand) * 1.8 * floating;
+        // Subtle fatigue slant/looseness progression down the page
+        const fatigueRatio = lines.length > 4 ? lineIdx / Math.max(10, lines.length) : 0;
+        const lineMessiness = Math.min(1, config.messiness + fatigueRatio * 0.07);
+
+        const gridTight = this.paperInfo.isGrid ? 0.32 : 1.0;
+        const lineFloatBias = (-rand() * 3.6 * floating + gaussianRand(rand) * 1.6 * floating) * gridTight;
         const baseLineY = firstLineY + lineIdx * lineSpacing + baselineLift + lineFloatBias;
-        const lineSlope = this.paperInfo.isRuled
-          ? gaussianRand(rand) * (0.003 + floating * 0.0055)
-          : gaussianRand(rand) * (0.009 + floating * 0.009);
+        const lineSlope = (this.paperInfo.isRuled
+          ? gaussianRand(rand) * (0.0028 + floating * 0.0052)
+          : gaussianRand(rand) * (0.0085 + floating * 0.0085)) * gridTight;
         const lineWavePhase = rand() * Math.PI * 2;
-        const lineWaveAmp = this.paperInfo.isRuled
-          ? (1.2 + floating * 3.4) * baseJit
-          : (3.2 + floating * 5.0) * baseJit;
+        const lineWaveAmp = (this.paperInfo.isRuled
+          ? (1.1 + floating * 3.2) * baseJit
+          : (3.0 + floating * 4.8) * baseJit) * gridTight;
 
         for (let tIdx = 0; tIdx < lineObj.tokens.length; tIdx++) {
           const tok = lineObj.tokens[tIdx];
@@ -614,29 +854,92 @@ export class HandwritingRenderer {
             continue;
           }
 
-          let wordFloatY = gaussianRand(rand) * (1.8 + floating * 4.2);
-          if (floating > 0.2 && rand() < floating * 0.38) {
-            wordFloatY -= 2.2 + rand() * (6.2 * floating);
-          } else if (floating > 0.3 && rand() < floating * 0.16) {
-            wordFloatY += 1.2 + rand() * (3.2 * floating);
+          const wordSqueeze = tok.squeeze || 1.0;
+
+          let wordFloatY = gaussianRand(rand) * (1.7 + floating * 4.0) * gridTight;
+          if (floating > 0.2 && rand() < floating * 0.36) {
+            wordFloatY -= (2.0 + rand() * (5.8 * floating)) * gridTight;
+          } else if (floating > 0.3 && rand() < floating * 0.15) {
+            wordFloatY += (1.1 + rand() * (3.0 * floating)) * gridTight;
           }
 
-          const wordSlope = gaussianRand(rand) * (0.008 + floating * 0.022);
-          const wordSlantDelta = gaussianRand(rand) * (0.03 + irreg * 0.095);
-          const wordScaleXDelta = 1 + gaussianRand(rand) * (0.04 + irreg * 0.11);
-          const wordScaleYDelta = 1 + gaussianRand(rand) * (0.04 + irreg * 0.10);
-          const wordKerningBias = 1 + gaussianRand(rand) * (0.08 + spacingChaos * 0.22);
+          const wordSlope = gaussianRand(rand) * (0.0075 + floating * 0.020 + wordTilt * 0.030);
+          const wordSlantDelta =
+            gaussianRand(rand) * (0.028 + irreg * 0.090 + wordTilt * 0.13) +
+            fatigueRatio * 0.035;
+          const wordScaleXDelta = (1 + gaussianRand(rand) * (0.038 + irreg * 0.10)) * wordSqueeze;
+          const wordScaleYDelta = 1 + gaussianRand(rand) * (0.038 + irreg * 0.095);
+          const wordKerningBias = (1 + gaussianRand(rand) * (0.075 + spacingChaos * 0.20)) * wordSqueeze;
 
           let smoothCharY = 0;
           let smoothCharSlant = 0;
           const wordStartX = cursorX;
           const word = tok.text;
 
+          // Anchor-aware previous-glyph kinematics for genuine cursive co-articulation
+          let prevExit = null;
+          let prevLower = false;
+          let prevChar = '';
+          let skipNextTCrossbar = false;
+
+          // Rare natural false-start strike-through on longer words when high penMistakes enabled
+          if (
+            config.naturalQuirks &&
+            penMistakes > 0.55 &&
+            word.length >= 5 &&
+            tIdx > 0 &&
+            rand() < (penMistakes - 0.50) * 0.035
+          ) {
+            const stubStart = cursorX;
+            const stubChars = word.slice(0, 2);
+            for (let k = 0; k < stubChars.length; k++) {
+              const sv = getGlyphVariants(stubChars[k], customGlyphs, handProfile, dynamicProfiles);
+              if (!sv) continue;
+              const sg = sv[0];
+              const stTrans = {
+                scaleX: scale * HORIZONTAL_PROPORTION * 0.92,
+                scaleY: scale * 0.94,
+                slantRad: baseSlantRad + wordSlantDelta,
+                strokeScale
+              };
+              for (let sIdx = 0; sIdx < sg.strokes.length; sIdx++) {
+                collectNaturalStroke(
+                  batch,
+                  sg.strokes[sIdx],
+                  cursorX,
+                  baseLineY + wordFloatY,
+                  stTrans,
+                  effectiveInk,
+                  rand,
+                  lineMessiness,
+                  irreg,
+                  pressureVar,
+                  false
+                );
+              }
+              cursorX += sg.w * stTrans.scaleX * 0.88;
+            }
+            // Quick diagonal/horizontal strike-through across the false start
+            const syMid = baseLineY + wordFloatY - scale * 0.46;
+            batch.retrace.moveTo(stubStart - 2, syMid + 2.5);
+            batch.retrace.lineTo(cursorX + 3, syMid - 2.5);
+            batch.retrace.moveTo(stubStart - 1, syMid - 0.5);
+            batch.retrace.lineTo(cursorX + 2, syMid + 1.5);
+            cursorX += scale * 0.52;
+          }
+
           for (let cIdx = 0; cIdx < word.length; cIdx++) {
             const ch = word[cIdx];
-            const variants = getGlyphVariants(ch, customGlyphs);
+            const nextCh = cIdx + 1 < word.length ? word[cIdx + 1] : '';
+            const isWordFinal = cIdx === word.length - 1;
+            const isDoubleLetter = ch === prevChar && ch >= 'a' && ch <= 'z';
+
+            const variants = getGlyphVariants(ch, customGlyphs, handProfile, dynamicProfiles);
             if (!variants) {
               cursorX += scale * 0.5;
+              prevLower = false;
+              prevExit = null;
+              prevChar = ch;
               continue;
             }
 
@@ -644,26 +947,38 @@ export class HandwritingRenderer {
             if (variants.length > 2 && irreg > 0.45 && rand() < irreg * 0.45) {
               vIdx = variants.length - 1;
             }
-            if (variants.length > 1 && lastVariantUsed[ch] === vIdx) {
+            if (variants.length > 1 && (lastVariantUsed[ch] === vIdx || isDoubleLetter)) {
               vIdx = (vIdx + 1 + Math.floor(rand() * (variants.length - 1))) % variants.length;
             }
             lastVariantUsed[ch] = vIdx;
             const glyph = variants[vIdx];
 
-            smoothCharY = smoothCharY * 0.48 + gaussianRand(rand) * (1.1 + baseJit * 2.4);
+            // Correlated value-noise + local AR(1) micro-bounce
+            const macroXNoise = valueNoise1D((cursorX - baseLeftMargin) * 0.0085 + lineIdx * 3.1, baseSeed + 709);
+            smoothCharY = smoothCharY * 0.48 + gaussianRand(rand) * (1.0 + baseJit * 2.2) + macroXNoise * (0.9 * baseJit);
+
             let charFloatPop = 0;
-            if (floating > 0.25 && rand() < floating * 0.18) {
-              charFloatPop = -(1.4 + rand() * 3.8 * floating);
-            } else if (baseJit > 0.35 && rand() < baseJit * 0.14) {
-              charFloatPop = 1.0 + rand() * 2.4 * baseJit;
+            if (floating > 0.25 && rand() < floating * 0.17) {
+              charFloatPop = -(1.3 + rand() * 3.6 * floating);
+            } else if (baseJit > 0.35 && rand() < baseJit * 0.13) {
+              charFloatPop = 0.9 + rand() * 2.2 * baseJit;
             }
 
-            smoothCharSlant = smoothCharSlant * 0.42 + gaussianRand(rand) * (0.04 + irreg * 0.115);
+            smoothCharSlant = smoothCharSlant * 0.42 + gaussianRand(rand) * (0.036 + irreg * 0.11);
+
+            // Double letters naturally vary slightly in height (biometric signature!)
+            const doubleHeightDelta = isDoubleLetter ? (rand() < 0.65 ? 0.92 : 1.07) : 1.0;
 
             const charScaleX =
-              scale * HORIZONTAL_PROPORTION * wordScaleXDelta * (1 + gaussianRand(rand) * (0.07 + sizeVar * 0.18));
+              scale *
+              HORIZONTAL_PROPORTION *
+              wordScaleXDelta *
+              (1 + gaussianRand(rand) * (0.065 + sizeVar * 0.17));
             const charScaleY =
-              scale * wordScaleYDelta * (1 + gaussianRand(rand) * (0.07 + sizeVar * 0.17));
+              scale *
+              wordScaleYDelta *
+              doubleHeightDelta *
+              (1 + gaussianRand(rand) * (0.065 + sizeVar * 0.16));
             const charSlant = baseSlantRad + wordSlantDelta + smoothCharSlant;
 
             const distFromLeft = cursorX - baseLeftMargin;
@@ -683,47 +998,185 @@ export class HandwritingRenderer {
             }
 
             const transform = { scaleX: charScaleX, scaleY: charScaleY, slantRad: charSlant, strokeScale };
+            const isLower = ch >= 'a' && ch <= 'z';
+
+            // Contextual word-final exit tail elongation on flowing letters
+            const finalTailStretch =
+              isWordFinal && (ch === 'e' || ch === 'n' || ch === 'r' || ch === 's' || ch === 'd' || ch === 'a')
+                ? (0.04 + rand() * 0.10) * (0.5 + cursiveJoin * 0.8 + lineMessiness * 0.5)
+                : 0;
+
+            // Bigram co-articulation: detect `tt` shared sweeping crossbar
+            const isSharedTTFirst =
+              config.naturalQuirks && ch === 't' && nextCh === 't' && glyph.strokes.length >= 2 && rand() < 0.72;
+
             const doOverwrite =
-              config.naturalQuirks && penMistakes > 0.05 && rand() < penMistakes * 0.045;
+              config.naturalQuirks && penMistakes > 0.05 && rand() < penMistakes * 0.042;
+            const doSmudge =
+              inkSmudge > 0.02 && rand() < inkSmudge * 0.12;
+
+            let glyphFirstStart = null;
+            let glyphLastEnd = null;
+            let prevStrokeEndInGlyph = null;
 
             for (let sIdx = 0; sIdx < glyph.strokes.length; sIdx++) {
-              collectNaturalStroke(
+              // If previous 't' already drew a shared double-t crossbar, skip this 't's crossbar stroke
+              if (skipNextTCrossbar && ch === 't' && sIdx === glyph.strokes.length - 1) {
+                skipNextTCrossbar = false;
+                continue;
+              }
+
+              let strokePts = glyph.strokes[sIdx];
+
+              // Stretch the crossbar of the first 't' across both 't' stems!
+              if (isSharedTTFirst && sIdx === glyph.strokes.length - 1 && strokePts.length >= 2) {
+                const p0 = strokePts[0];
+                const pLast = strokePts[strokePts.length - 1];
+                const barWidth = Math.max(0.45, pLast[0] - p0[0]);
+                strokePts = [
+                  p0,
+                  [p0[0] + barWidth * 1.15, (p0[1] + pLast[1]) * 0.5 - 0.04],
+                  [p0[0] + barWidth * 2.25, pLast[1] - 0.06]
+                ];
+                skipNextTCrossbar = true;
+              }
+
+              const isFinalStroke = sIdx === glyph.strokes.length - 1;
+              // Smooth ballpoint ink-flow surge across the page (subtle natural roller-paste ebb & flow)
+              const inkFlowWave = 1.0 + valueNoise1D((cursorX * 0.012) + lineIdx * 2.3, baseSeed + 911) * 0.09;
+              const strokeInk = {
+                ...effectiveInk,
+                alpha: Math.min(0.99, effectiveInk.alpha * inkFlowWave)
+              };
+              const endpoints = collectNaturalStroke(
                 batch,
-                glyph.strokes[sIdx],
+                strokePts,
                 cursorX,
                 charY,
                 transform,
-                effectiveInk,
+                strokeInk,
                 rand,
-                config.messiness,
+                lineMessiness,
                 irreg,
-                false
+                pressureVar,
+                false,
+                isFinalStroke ? finalTailStretch : 0,
+                sIdx
               );
 
-              if (doOverwrite || (config.naturalQuirks && penMistakes > 0.05 && rand() < penMistakes * 0.032)) {
+              if (endpoints) {
+                if (!glyphFirstStart) glyphFirstStart = endpoints;
+                glyphLastEnd = endpoints;
+
+                // Subtle fast pen-lift hairline drag between strokes of the same letter
+                if (
+                  prevStrokeEndInGlyph &&
+                  lineMessiness > 0.28 &&
+                  rand() < lineMessiness * 0.18
+                ) {
+                  const dragDist = Math.hypot(
+                    endpoints.startX - prevStrokeEndInGlyph.endX,
+                    endpoints.startY - prevStrokeEndInGlyph.endY
+                  );
+                  if (dragDist > 2.5 && dragDist < scale * 1.55) {
+                    batch.dragTrail.moveTo(prevStrokeEndInGlyph.endX, prevStrokeEndInGlyph.endY);
+                    batch.dragTrail.lineTo(endpoints.startX, endpoints.startY);
+                  }
+                }
+                prevStrokeEndInGlyph = endpoints;
+              }
+
+              if (doSmudge && (isFinalStroke || rand() < 0.42)) {
+                const smx = cursorX + glyph.w * charScaleX * (0.25 + rand() * 0.55);
+                const smy = charY - charScaleY * (0.12 + rand() * 0.52);
+                const streakLen = (6 + rand() * 14 * (0.5 + inkSmudge)) * strokeScale;
+                const streakDy = (rand() - 0.45) * 2.2 * strokeScale;
+                batch.smudgeHalo.moveTo(smx - 1.5, smy);
+                batch.smudgeHalo.lineTo(smx + streakLen * 0.55, smy + streakDy * 0.5);
+                batch.smudgeStreak.moveTo(smx, smy);
+                batch.smudgeStreak.lineTo(smx + streakLen, smy + streakDy);
+                if (rand() < 0.55) {
+                  batch.smudgeStreak.moveTo(smx + 1.2, smy + 1.8 * strokeScale);
+                  batch.smudgeStreak.lineTo(
+                    smx + streakLen * 0.72,
+                    smy + 1.8 * strokeScale + streakDy * 0.6
+                  );
+                }
+              }
+
+              if (doOverwrite || (config.naturalQuirks && penMistakes > 0.05 && rand() < penMistakes * 0.030)) {
                 collectNaturalStroke(
                   batch,
-                  glyph.strokes[sIdx],
+                  strokePts,
                   cursorX + gaussianRand(rand) * 1.4,
                   charY + gaussianRand(rand) * 1.3,
                   transform,
                   effectiveInk,
                   rand,
-                  config.messiness * 0.7,
+                  lineMessiness * 0.7,
                   irreg * 0.7,
+                  pressureVar,
                   true
                 );
               }
             }
 
-            let kernJitter = gaussianRand(rand) * scale * (0.045 + spacingChaos * 0.16);
-            if (spacingChaos > 0.3 && rand() < spacingChaos * 0.16) {
+            // Anchor-aware cursive co-articulation bridge (connects real stroke endpoints smoothly!)
+            if (
+              cursiveJoin > 0.05 &&
+              prevLower &&
+              isLower &&
+              prevExit &&
+              glyphFirstStart &&
+              rand() < cursiveJoin
+            ) {
+              const x0 = prevExit.endX;
+              const y0 = prevExit.endY;
+              const x1 = glyphFirstStart.startX;
+              const y1 = glyphFirstStart.startY;
+              const dist = Math.hypot(x1 - x0, y1 - y0);
+              // Prevent bridges from slashing diagonally across open counter letters (c/a/d/g/o/q)
+              // or dropping a false right leg from high-shoulder 'r' down to the baseline
+              const crossesCounter = 'acdgopq'.includes(ch) && (y0 - y1) > scale * 0.32;
+              const dropsFromHighExit = prevChar === 'r' || (y1 - y0) > scale * 0.35;
+              if (!crossesCounter && !dropsFromHighExit && dist > 1.5 && dist < scale * 1.65 && x1 > x0 - scale * 0.18) {
+                // Smooth cubic Bezier tangent-aligned exit -> swooping under-curve -> entry
+                const c1x = x0 + Math.max(1.8, dist * 0.34);
+                const c1y = y0 + Math.min(2.6, Math.max(-1.5, prevExit.endTy * 0.35 + 1.2));
+                const c2x = x1 - Math.max(1.8, dist * 0.32);
+                const c2y = Math.max(y0, y1) + 1.0;
+                batch.cursiveJoins.moveTo(x0, y0);
+                batch.cursiveJoins.bezierCurveTo(c1x, c1y, c2x, c2y, x1, y1);
+              }
+            } else if (
+              prevExit &&
+              glyphFirstStart &&
+              lineMessiness > 0.36 &&
+              isLower &&
+              prevLower &&
+              rand() < lineMessiness * 0.14
+            ) {
+              // Subtle ballpoint hover-drag hairline between letters in fast print
+              const dist = Math.hypot(glyphFirstStart.startX - prevExit.endX, glyphFirstStart.startY - prevExit.endY);
+              if (dist > 2 && dist < scale * 1.25) {
+                batch.dragTrail.moveTo(prevExit.endX, prevExit.endY);
+                batch.dragTrail.lineTo(glyphFirstStart.startX, glyphFirstStart.startY);
+              }
+            }
+
+            let kernJitter = gaussianRand(rand) * scale * (0.042 + spacingChaos * 0.15);
+            if (spacingChaos > 0.3 && rand() < spacingChaos * 0.15) {
               kernJitter -= scale * (0.08 + rand() * 0.09 * spacingChaos);
             }
             const advance =
               glyph.w * charScaleX * (0.89 + (config.letterSpacing - 1) * 0.55) * wordKerningBias +
-              scale * HORIZONTAL_PROPORTION * 0.052 * config.letterSpacing +
+              scale * HORIZONTAL_PROPORTION * 0.052 * config.letterSpacing * wordSqueeze +
               kernJitter;
+
+            prevExit = glyphLastEnd;
+            prevLower = isLower && ch !== 'x' && ch !== 'z';
+            prevChar = ch;
+
             cursorX += Math.max(scale * 0.22, advance);
           }
         }
@@ -740,35 +1193,115 @@ export class HandwritingRenderer {
       const [ir, ig, ib] = effectiveInk.color;
       const bw = effectiveInk.baseWidth * strokeScale;
       const ba = effectiveInk.alpha;
+      const pSpread = 0.08 + pressureVar * 0.24;
 
-      iCtx.strokeStyle = `rgba(${ir}, ${ig}, ${ib}, ${(ba * 0.84).toFixed(3)})`;
-      iCtx.lineWidth = Math.max(0.6, bw * 0.90);
-      iCtx.stroke(batch.light);
+      // 0. Subtle Back-Page Bleed-Through Ghosting (reversed faint ink on thin paper)
+      if (bleedThrough > 0.02 && lines.length > 0) {
+        iCtx.save();
+        iCtx.translate(paperW, 0);
+        iCtx.scale(-1, 1);
+        iCtx.translate(gaussianRand(rand) * 18, lineSpacing * 0.38);
+        iCtx.fillStyle = `rgba(${ir}, ${ig}, ${ib}, ${(bleedThrough * 0.055).toFixed(4)})`;
+        iCtx.fill(batch.ribbonMed);
+        iCtx.fill(batch.ribbonFirm);
+        iCtx.restore();
+      }
 
-      iCtx.strokeStyle = `rgba(${ir}, ${ig}, ${ib}, ${(ba * 0.94).toFixed(3)})`;
-      iCtx.lineWidth = Math.max(0.65, bw * 1.0);
-      iCtx.stroke(batch.medium);
+      // 1. Hand-drag smudge halo & streaks
+      if (inkSmudge > 0.02) {
+        const smAlpha = Math.min(0.32, ba * (0.05 + inkSmudge * 0.14));
+        iCtx.strokeStyle = `rgba(${ir}, ${ig}, ${ib}, ${(smAlpha * 0.42).toFixed(3)})`;
+        iCtx.lineWidth = Math.max(2.6, bw * (3.6 + inkSmudge * 2.4));
+        iCtx.stroke(batch.smudgeHalo);
 
-      iCtx.strokeStyle = `rgba(${ir}, ${ig}, ${ib}, ${Math.min(0.99, ba * 1.02).toFixed(3)})`;
-      iCtx.lineWidth = Math.max(0.7, bw * 1.12);
-      iCtx.stroke(batch.firm);
+        iCtx.strokeStyle = `rgba(${ir}, ${ig}, ${ib}, ${(smAlpha * 0.72).toFixed(3)})`;
+        iCtx.lineWidth = Math.max(1.5, bw * (1.8 + inkSmudge * 1.1));
+        iCtx.stroke(batch.smudgeStreak);
 
+        iCtx.strokeStyle = `rgba(${ir}, ${ig}, ${ib}, ${(smAlpha * 0.35).toFixed(3)})`;
+        iCtx.lineWidth = Math.max(2.2, bw * (2.9 + inkSmudge * 1.6));
+        iCtx.stroke(batch.smudgeStreak);
+      }
+
+      // 2. Capillary cellulose ink wicking halo (gel / fountain / fineliner)
+      if ((effectiveInk.wicking || 0) > 0.04) {
+        iCtx.strokeStyle = `rgba(${ir}, ${ig}, ${ib}, ${(ba * effectiveInk.wicking * 0.28).toFixed(3)})`;
+        iCtx.lineWidth = Math.max(1.2, bw * 1.48);
+        iCtx.stroke(batch.wickHalo);
+      }
+
+      // 3. Fast hover-drag hairlines
+      iCtx.strokeStyle = `rgba(${ir}, ${ig}, ${ib}, ${(ba * 0.14).toFixed(3)})`;
+      iCtx.lineWidth = Math.max(0.42, bw * 0.36);
+      iCtx.stroke(batch.dragTrail);
+
+      // 4. Anchor-aware cursive bridges
+      if (cursiveJoin > 0.05) {
+        iCtx.strokeStyle = `rgba(${ir}, ${ig}, ${ib}, ${(ba * 0.76).toFixed(3)})`;
+        iCtx.lineWidth = Math.max(0.55, bw * 0.68);
+        iCtx.stroke(batch.cursiveJoins);
+      }
+
+      // 5. Kinematic Variable-Width Ink Ribbons (Pass A + Pass B for true ink-crossing darkening!)
+      const inkShading = effectiveInk.shading || 0;
+      const lightAlpha = inkShading > 0.05
+        ? Math.max(0.42, ba * 0.64)
+        : Math.max(0.44, ba * (0.80 - pSpread * 0.42));
+      iCtx.fillStyle = `rgba(${ir}, ${ig}, ${ib}, ${lightAlpha.toFixed(3)})`;
+      iCtx.fill(batch.ribbonLight);
+
+      const medAlpha = inkShading > 0.05 ? Math.max(0.54, ba * 0.82) : Math.max(0.55, ba * 0.86);
+      iCtx.fillStyle = `rgba(${ir}, ${ig}, ${ib}, ${medAlpha.toFixed(3)})`;
+      iCtx.fill(batch.ribbonMed);
+      iCtx.fillStyle = `rgba(${ir}, ${ig}, ${ib}, ${(medAlpha * 0.96).toFixed(3)})`;
+      iCtx.fill(batch.ribbonMedB);
+
+      const firmAlpha = Math.min(0.96, ba * (0.93 + pSpread * 0.12));
+      iCtx.fillStyle = `rgba(${ir}, ${ig}, ${ib}, ${firmAlpha.toFixed(3)})`;
+      iCtx.fill(batch.ribbonFirm);
+      iCtx.fillStyle = `rgba(${ir}, ${ig}, ${ib}, ${(firmAlpha * 0.96).toFixed(3)})`;
+      iCtx.fill(batch.ribbonFirmB);
+
+      // 5b. Fountain pen liquid-dye shading & stroke-end pooling depth
+      if (inkShading > 0.05) {
+        const sr = Math.max(0, ir - 8);
+        const sg = Math.max(0, ig - 10);
+        const sb = Math.max(0, ib - 10);
+        iCtx.fillStyle = `rgba(${sr}, ${sg}, ${sb}, ${Math.min(0.55, ba * inkShading * 0.72).toFixed(3)})`;
+        iCtx.fill(batch.shading);
+      }
+
+      // 6. Ballpoint railroading / fiber-tooth micro-skip (subtracts tiny soft ink gaps)
+      if ((effectiveInk.skipRate || 0) > 0.04) {
+        iCtx.save();
+        iCtx.globalCompositeOperation = 'destination-out';
+        iCtx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.38, effectiveInk.skipRate * 1.35).toFixed(3)})`;
+        iCtx.fill(batch.drySkip);
+        iCtx.restore();
+      }
+
+      // 7. Graphite pencil dry-tooth striations
       if (effectiveInk.id === 'pencil') {
         iCtx.strokeStyle = `rgba(${ir}, ${ig}, ${ib}, ${(ba * 0.56).toFixed(3)})`;
         iCtx.lineWidth = Math.max(0.55, bw * 0.84);
         iCtx.stroke(batch.dry);
       }
 
-      iCtx.strokeStyle = `rgba(${ir}, ${ig}, ${ib}, ${(ba * 0.34).toFixed(3)})`;
-      iCtx.lineWidth = Math.max(0.75, bw * 1.18);
+      // 8. Downstroke saturation accents & natural retraces
+      iCtx.strokeStyle = `rgba(${ir}, ${ig}, ${ib}, ${(ba * 0.28).toFixed(3)})`;
+      iCtx.lineWidth = Math.max(0.7, bw * 1.08);
       iCtx.stroke(batch.pressureAccent);
 
       iCtx.strokeStyle = `rgba(${ir}, ${ig}, ${ib}, ${(ba * 0.68).toFixed(3)})`;
-      iCtx.lineWidth = Math.max(0.75, bw * 1.12);
+      iCtx.lineWidth = Math.max(0.75, bw * 1.06);
       iCtx.stroke(batch.retrace);
 
+      // 9. Start/stop ink pooling dots & i/j/punctuation dots
       if (effectiveInk.pooling > 0.05) {
-        iCtx.fillStyle = `rgba(${ir}, ${ig}, ${ib}, ${(ba * effectiveInk.pooling * 0.9).toFixed(3)})`;
+        const pr = inkShading > 0.05 ? Math.max(0, ir - 10) : ir;
+        const pg = inkShading > 0.05 ? Math.max(0, ig - 12) : ig;
+        const pb = inkShading > 0.05 ? Math.max(0, ib - 12) : ib;
+        iCtx.fillStyle = `rgba(${pr}, ${pg}, ${pb}, ${(ba * effectiveInk.pooling * 0.88).toFixed(3)})`;
         iCtx.fill(batch.pools);
       }
       iCtx.fillStyle = `rgba(${ir}, ${ig}, ${ib}, ${Math.min(1, ba + 0.05).toFixed(3)})`;
@@ -784,7 +1317,7 @@ export class HandwritingRenderer {
       };
     }
 
-    // 3. TIER 3: Single-Pass GPU WebGL2 Lighting + Ink Compositor (or 2D fallback)
+    // 3. TIER 3: Single-Pass GPU WebGL2 Physical Optics + Lighting Compositor (or 2D fallback)
     let litSheet = null;
     let backend = '2D';
     if (this.glCompositor.supported) {
@@ -794,7 +1327,8 @@ export class HandwritingRenderer {
         this.inkCanvas,
         this.inkVersion,
         config.lighting,
-        (config.seed || 42) + this.lastLayoutMeta.currentPage * 17
+        (config.seed || 42) + this.lastLayoutMeta.currentPage * 17,
+        { sheen: ink.sheen ?? 1.0, emboss: ink.emboss ?? 1.0 }
       );
       if (litSheet) backend = 'WebGL2';
     }
@@ -812,7 +1346,7 @@ export class HandwritingRenderer {
       litSheet = this.workPaper2D;
     }
 
-    // 4. Final Output Composite (cached desk frame + tilted drop shadow OR full-bleed sheet)
+    // 4. Final Output Composite (desk frame + layered curled drop shadow OR full-bleed sheet)
     const photoFrame = !!config.lighting.photoFrame;
     const padX = photoFrame ? Math.round(paperW * 0.085) : 0;
     const padY = photoFrame ? Math.round(paperH * 0.085) : 0;
@@ -849,18 +1383,26 @@ export class HandwritingRenderer {
       ctx.translate(outW * 0.5, outH * 0.5);
       ctx.rotate(tiltRad);
 
+      // Asymmetric lifted-corner ambient shadow (quad kept strictly inside sheet bounds ±0.496 so only soft shadow renders outside)
       ctx.save();
-      ctx.shadowColor = 'rgba(20, 16, 8, 0.34)';
-      ctx.shadowBlur = 24;
-      ctx.shadowOffsetX = 4;
-      ctx.shadowOffsetY = 9;
+      ctx.shadowColor = 'rgba(20, 16, 8, 0.30)';
+      ctx.shadowBlur = 32;
+      ctx.shadowOffsetX = 6;
+      ctx.shadowOffsetY = 13;
       ctx.fillStyle = '#000';
-      ctx.fillRect(-paperW * 0.5, -paperH * 0.5, paperW, paperH);
+      ctx.beginPath();
+      ctx.moveTo(-paperW * 0.492, -paperH * 0.492);
+      ctx.lineTo(paperW * 0.495, -paperH * 0.491);
+      ctx.lineTo(paperW * 0.496, paperH * 0.496);
+      ctx.lineTo(-paperW * 0.495, paperH * 0.494);
+      ctx.closePath();
+      ctx.fill();
       ctx.restore();
 
+      // Tight contact occlusion shadow directly under paper perimeter
       ctx.save();
-      ctx.shadowColor = 'rgba(15, 12, 6, 0.24)';
-      ctx.shadowBlur = 5;
+      ctx.shadowColor = 'rgba(15, 12, 6, 0.28)';
+      ctx.shadowBlur = 4.5;
       ctx.shadowOffsetX = 1;
       ctx.shadowOffsetY = 2;
       ctx.drawImage(litSheet, -paperW * 0.5, -paperH * 0.5, paperW, paperH);
@@ -900,8 +1442,25 @@ export class HandwritingRenderer {
   }
 }
 
-// Backwards-compatible default singleton helper for main-thread fallback
 const defaultRenderer = new HandwritingRenderer();
-export function renderHandwritingPage(canvas, text, config, pageIndex = 0, customGlyphs = {}, exportScale = 1, customGlyphVersion = 0) {
-  return defaultRenderer.render(canvas, text, config, pageIndex, customGlyphs, exportScale, customGlyphVersion);
+export function renderHandwritingPage(
+  canvas,
+  text,
+  config,
+  pageIndex = 0,
+  customGlyphs = {},
+  exportScale = 1,
+  customGlyphVersion = 0,
+  dynamicProfiles = null
+) {
+  return defaultRenderer.render(
+    canvas,
+    text,
+    config,
+    pageIndex,
+    customGlyphs,
+    exportScale,
+    customGlyphVersion,
+    dynamicProfiles
+  );
 }

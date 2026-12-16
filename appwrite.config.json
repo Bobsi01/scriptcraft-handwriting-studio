@@ -1,0 +1,130 @@
+{
+  "projectId": "6ad595cf003524d6e617",
+  "endpoint": "https://fra.cloud.appwrite.io/v1",
+  "functions": [
+    {
+      "$id": "ai-handwriting-proxy",
+      "name": "AI Handwriting Vision Proxy (Groq ZDR)",
+      "runtime": "node-22",
+      "execute": ["users"],
+      "events": [],
+      "scopes": [],
+      "schedule": "",
+      "timeout": 30,
+      "enabled": true,
+      "logging": false,
+      "entrypoint": "src/main.js",
+      "commands": "npm install",
+      "path": "functions/ai-handwriting-proxy"
+    }
+  ],
+  "tablesDB": [
+    {
+      "$id": "scriptcraft_db",
+      "name": "ScriptCraft Studio DB",
+      "enabled": true,
+      "tables": [
+        {
+          "$id": "hand_profiles",
+          "name": "Handwriting Profiles",
+          "enabled": true,
+          "rowSecurity": true,
+          "columns": [
+            { "key": "ownerId", "type": "string", "size": 64, "required": true },
+            { "key": "name", "type": "string", "size": 100, "required": true },
+            { "key": "slug", "type": "string", "size": 64, "required": true },
+            { "key": "sourceType", "type": "string", "size": 24, "required": true, "default": "manual_lab" },
+            { "key": "baseProfile", "type": "string", "size": 32, "required": false, "default": "daniel" },
+            { "key": "styleDnaJson", "type": "string", "size": 8192, "required": true },
+            { "key": "glyphCount", "type": "integer", "required": true, "default": 0, "min": 0, "max": 500 },
+            { "key": "sampleFileId", "type": "string", "size": 64, "required": false },
+            { "key": "isPublic", "type": "boolean", "required": true, "default": false },
+            { "key": "version", "type": "integer", "required": true, "default": 1, "min": 1, "max": 10000 }
+          ],
+          "indexes": [
+            { "key": "idx_owner", "type": "key", "columns": ["ownerId"] },
+            { "key": "idx_owner_slug", "type": "unique", "columns": ["ownerId", "slug"] },
+            { "key": "idx_public", "type": "key", "columns": ["isPublic"] }
+          ]
+        },
+        {
+          "$id": "profile_glyphs",
+          "name": "Profile Vector Glyphs",
+          "enabled": true,
+          "rowSecurity": true,
+          "columns": [
+            { "key": "profileId", "type": "string", "size": 64, "required": true },
+            { "key": "ownerId", "type": "string", "size": 64, "required": true },
+            { "key": "charCode", "type": "string", "size": 8, "required": true },
+            { "key": "variantIndex", "type": "integer", "required": true, "min": 0, "max": 16 },
+            { "key": "advanceWidth", "type": "double", "required": true, "min": 0.05, "max": 4.0 },
+            { "key": "strokesJson", "type": "string", "size": 16384, "required": true },
+            { "key": "anchorsJson", "type": "string", "size": 256, "required": false },
+            { "key": "contextPosition", "type": "string", "size": 16, "required": true, "default": "any" },
+            { "key": "origin", "type": "string", "size": 16, "required": true, "default": "extracted" },
+            { "key": "confidence", "type": "double", "required": true, "default": 1.0, "min": 0.0, "max": 1.0 }
+          ],
+          "indexes": [
+            { "key": "idx_profile", "type": "key", "columns": ["profileId"] },
+            { "key": "idx_profile_char", "type": "key", "columns": ["profileId", "charCode"] },
+            { "key": "idx_unique_variant", "type": "unique", "columns": ["profileId", "charCode", "variantIndex"] }
+          ]
+        },
+        {
+          "$id": "documents",
+          "name": "Saved Documents",
+          "enabled": true,
+          "rowSecurity": true,
+          "columns": [
+            { "key": "ownerId", "type": "string", "size": 64, "required": true },
+            { "key": "title", "type": "string", "size": 160, "required": true },
+            { "key": "content", "type": "string", "size": 65535, "required": true },
+            { "key": "profileId", "type": "string", "size": 64, "required": false },
+            { "key": "seed", "type": "integer", "required": true, "default": 2026 },
+            { "key": "settingsJson", "type": "string", "size": 8192, "required": true },
+            { "key": "wordCount", "type": "integer", "required": true, "default": 0 },
+            { "key": "isPinned", "type": "boolean", "required": true, "default": false }
+          ],
+          "indexes": [
+            { "key": "idx_owner_pinned", "type": "key", "columns": ["ownerId", "isPinned"] }
+          ]
+        },
+        {
+          "$id": "style_presets",
+          "name": "Custom Studio Presets",
+          "enabled": true,
+          "rowSecurity": true,
+          "columns": [
+            { "key": "ownerId", "type": "string", "size": 64, "required": true },
+            { "key": "name", "type": "string", "size": 100, "required": true },
+            { "key": "category", "type": "string", "size": 24, "required": true, "default": "full" },
+            { "key": "configJson", "type": "string", "size": 8192, "required": true }
+          ],
+          "indexes": [
+            { "key": "idx_owner_cat", "type": "key", "columns": ["ownerId", "category"] }
+          ]
+        },
+        {
+          "$id": "import_jobs",
+          "name": "Handwriting Import Jobs",
+          "enabled": true,
+          "rowSecurity": true,
+          "columns": [
+            { "key": "ownerId", "type": "string", "size": 64, "required": true },
+            { "key": "profileId", "type": "string", "size": 64, "required": false },
+            { "key": "mode", "type": "string", "size": 24, "required": true },
+            { "key": "aiProvider", "type": "string", "size": 24, "required": true },
+            { "key": "status", "type": "string", "size": 20, "required": true, "default": "processing" },
+            { "key": "extractedCharCount", "type": "integer", "required": true, "default": 0 },
+            { "key": "synthesizedCharCount", "type": "integer", "required": true, "default": 0 },
+            { "key": "styleReportJson", "type": "string", "size": 8192, "required": false },
+            { "key": "errorMessage", "type": "string", "size": 512, "required": false }
+          ],
+          "indexes": [
+            { "key": "idx_owner_status", "type": "key", "columns": ["ownerId", "status"] }
+          ]
+        }
+      ]
+    }
+  ]
+}

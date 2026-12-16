@@ -64,6 +64,37 @@ export const PAPER_PRESETS = {
     fiberStrength: 0.12,
     headerRatio: 0.135,
     defaultLineSpacingPx: 40
+  },
+  'cream-notebook': {
+    id: 'cream-notebook',
+    name: 'Cream Notebook',
+    baseColor: [246, 239, 222],
+    secondaryTint: [236, 226, 204],
+    lineColor: 'rgba(130, 122, 108, 0.42)',
+    doubleHeaderLine: false,
+    showMarginLine: true,
+    marginLineColor: 'rgba(196, 92, 86, 0.42)',
+    ruled: true,
+    grainStrength: 0.22,
+    fiberStrength: 0.14,
+    headerRatio: 0.105,
+    defaultLineSpacingPx: 42
+  },
+  'grid-pad': {
+    id: 'grid-pad',
+    name: 'Engineering Grid',
+    baseColor: [242, 246, 241],
+    secondaryTint: [232, 238, 231],
+    lineColor: 'rgba(84, 142, 118, 0.36)',
+    doubleHeaderLine: false,
+    showMarginLine: false,
+    marginLineColor: 'rgba(186, 76, 72, 0.40)',
+    ruled: true,
+    grid: true,
+    grainStrength: 0.16,
+    fiberStrength: 0.10,
+    headerRatio: 0.08,
+    defaultLineSpacingPx: 38
   }
 };
 
@@ -344,6 +375,75 @@ export function drawPaperSheet(ctx, paperW, paperH, options) {
       ctx.lineTo(paperW, y + (rand() - 0.5) * 0.4);
       ctx.stroke();
     }
+
+    // Vertical engineering grid lines (square grid aligned to lineSpacing + subtle half-pitch sub-grid)
+    if (preset.grid) {
+      const colStep = Math.max(20, Math.round(lineSpacing));
+      ctx.lineWidth = 0.9;
+      for (let x = colStep; x < paperW - 10; x += colStep) {
+        ctx.beginPath();
+        ctx.moveTo(x, headerHeight);
+        ctx.lineTo(x + (rand() - 0.5) * 0.2, paperH);
+        ctx.stroke();
+      }
+      // Faint half-pitch engineering sub-grid so major text baselines stay visually prominent
+      const halfStep = lineSpacing * 0.5;
+      if (halfStep >= 14) {
+        ctx.save();
+        ctx.globalAlpha = 0.36;
+        ctx.lineWidth = 0.65;
+        for (let y = headerHeight + halfStep; y < paperH - 14; y += lineSpacing) {
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(paperW, y);
+          ctx.stroke();
+        }
+        for (let x = halfStep; x < paperW - 10; x += colStep) {
+          ctx.beginPath();
+          ctx.moveTo(x, headerHeight);
+          ctx.lineTo(x, paperH);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+
+  // 4b. Subtle top perforated tear edge / glue-strip wear for pad papers
+  if (options.topTearEdge && (preset.id === 'yellow-pad' || preset.id === 'yellow-pad-margin' || preset.id === 'intermediate-pad')) {
+    ctx.save();
+    const glueStrip = ctx.createLinearGradient(0, 0, 0, 14);
+    glueStrip.addColorStop(0, 'rgba(120, 96, 38, 0.16)');
+    glueStrip.addColorStop(1, 'rgba(120, 96, 38, 0)');
+    ctx.fillStyle = glueStrip;
+    ctx.fillRect(0, 0, paperW, 14);
+
+    // Subtle micro-perforation line
+    ctx.strokeStyle = 'rgba(72, 58, 28, 0.22)';
+    ctx.lineWidth = 0.9;
+    ctx.setLineDash([4, 5]);
+    ctx.beginPath();
+    ctx.moveTo(0, 12);
+    ctx.lineTo(paperW, 12);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  // 4c. Subtle physical center fold crease line (characteristic of 1/2 crosswise / folded sheets)
+  if ((options.paperCrease || 0) > 0.02) {
+    const creaseAmt = options.paperCrease;
+    const creaseY = Math.round(paperH * 0.502);
+    ctx.save();
+    const cg = ctx.createLinearGradient(0, creaseY - 12, 0, creaseY + 12);
+    cg.addColorStop(0, 'rgba(0,0,0,0)');
+    cg.addColorStop(0.44, `rgba(42, 34, 14, ${(0.08 * creaseAmt).toFixed(3)})`);
+    cg.addColorStop(0.50, `rgba(255, 252, 240, ${(0.14 * creaseAmt).toFixed(3)})`);
+    cg.addColorStop(0.56, `rgba(42, 34, 14, ${(0.07 * creaseAmt).toFixed(3)})`);
+    cg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = cg;
+    ctx.fillRect(0, creaseY - 12, paperW, 24);
     ctx.restore();
   }
 
@@ -389,6 +489,7 @@ export function drawPaperSheet(ctx, paperW, paperH, options) {
     firstLineY,
     lineSpacing,
     marginLineX,
-    isRuled: preset.ruled
+    isRuled: preset.ruled,
+    isGrid: !!preset.grid
   };
 }
